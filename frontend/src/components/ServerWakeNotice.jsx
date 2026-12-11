@@ -1,0 +1,29 @@
+import React, { useEffect, useState } from 'react';
+import { Loader2 } from 'lucide-react';
+
+export default function ServerWakeNotice() {
+  const [waking, setWaking] = useState(false);
+
+  useEffect(() => {
+    const handler = (e) => {
+      setWaking(Boolean(e?.detail?.waking));
+    };
+    window.addEventListener('giftcraft:server-waking', handler);
+    return () => window.removeEventListener('giftcraft:server-waking', handler);
+  }, []);
+
+  if (!waking) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed bottom-4 right-4 left-4 sm:left-auto sm:max-w-sm z-50 bg-slate-900/95 text-white text-xs sm:text-sm rounded-2xl px-4 py-3 shadow-xl border border-slate-700 flex items-center gap-3"
+    >
+      <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
+      <span>
+        Máy chủ miễn phí đang khởi động lại, vui lòng chờ thêm vài giây...
+      </span>
+    </div>
+  );
+}

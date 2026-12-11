@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /cart
+Disallow: /orders
+Disallow: /profile
+Disallow: /vnpay-sandbox
+Disallow: /payment-result

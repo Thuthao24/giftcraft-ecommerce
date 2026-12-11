@@ -1,0 +1,37 @@
+name: GiftCraft CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            frontend/package-lock.json
+
+      - name: Install backend & frontend dependencies
+        run: |
+          npm --prefix backend ci
+          npm --prefix frontend ci
+
+      - name: Run Backend API & Security tests
+        run: npm --prefix backend test
+
+      - name: Build Frontend Production bundle
+        run: npm --prefix frontend run build
+
+      - name: Run Production Readiness audit
+        run: npm run check:prod

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <rect width="400" height="400" fill="#fefce8"/>
+  <rect x="86" y="100" width="228" height="190" rx="20" fill="#eab308" opacity="0.22" stroke="#eab308" stroke-width="4"/>
+         <line x1="200" y1="100" x2="200" y2="290" stroke="#f43f5e" stroke-width="18"/>
+         <line x1="86" y1="195" x2="314" y2="195" stroke="#f43f5e" stroke-width="18"/>
+         <circle cx="200" cy="195" r="24" fill="#f43f5e" stroke="#fff" stroke-width="4"/>
+  <text x="200" y="346" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#eab308">Rơm Giấy &amp; Đèn LED</text>
+</svg>
