@@ -22,7 +22,7 @@ giftcraft-ecommerce/
 │   ├── src/                     # Kiến trúc Modular Monolith (12 module nghiệp vụ)
 │   └── tests/api.test.js        # Bộ 19 test suites tự động (API, Đồng bộ Sheet, Bảo mật, VNPay, Concurrency)
 ├── frontend/               # ReactJS + Tailwind CSS (Storefront + Admin Dashboard)
-└── docs/                   # Tài liệu khảo sát, BRS/SRS, Kiến trúc, Kiểm toán Giai đoạn A/B & Triển khai
+└── render.yaml             # Cấu hình deploy Backend miễn phí lên Render
 ```
 
 ## 3. Hướng dẫn cài đặt & chạy cục bộ
