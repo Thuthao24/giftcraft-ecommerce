@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <rect width="400" height="400" fill="#fef3c7"/>
+  <ellipse cx="200" cy="316" rx="126" ry="18" fill="#0f172a" opacity="0.1"/>
+  <rect x="88" y="148" width="224" height="160" rx="16" fill="#d6a77a" stroke="#0f172a" stroke-opacity="0.12" stroke-width="3"/>
+  <rect x="74" y="112" width="252" height="46" rx="12" fill="#c49263" stroke="#0f172a" stroke-opacity="0.14" stroke-width="3"/>
+  <rect x="184" y="112" width="32" height="196" fill="#92400e"/>
+  <rect x="88" y="216" width="224" height="22" fill="#92400e" opacity="0.9"/>
+  <path d="M200 112 C164 62, 114 82, 152 112 Z" fill="#92400e"/>
+  <path d="M200 112 C236 62, 286 82, 248 112 Z" fill="#92400e"/>
+  <circle cx="200" cy="112" r="14" fill="#92400e" stroke="#fff" stroke-width="3"/>
+  <rect x="290" y="24" width="84" height="34" rx="17" fill="#ffffff" stroke="#78350f" stroke-width="2"/>
+  <text x="332" y="46" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="14" font-weight="800" fill="#78350f">Size S</text>
+  <text x="200" y="362" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#78350f">Hộp Kraft Mộc</text>
+</svg>

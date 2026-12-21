@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+  <rect width="400" height="400" fill="#fefce8"/>
+  <rect x="75" y="105" width="250" height="175" rx="14" fill="#ffffff" stroke="#78350f" stroke-width="4"/>
+         <path d="M75 112 L200 202 L325 112" fill="none" stroke="#78350f" stroke-width="3.5" opacity="0.6"/>
+         <circle cx="200" cy="202" r="18" fill="#b91c1c"/>
+         <path d="M193 200 C193 194, 200 194, 200 200 C200 194, 207 194, 207 200 C207 206, 200 211, 200 211 C200 211, 193 206, 193 200 Z" fill="#fff"/>
+  <text x="200" y="346" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700" fill="#78350f">Thiệp Vintage</text>
+</svg>

@@ -1,0 +1,16 @@
+{
+  "name": "giftcraft-ecommerce",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GiftCraft Personalized Gift Box E-Commerce (Root runner for Backend + Frontend)",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "sync:products": "npm --prefix backend run sync:products",
+    "seed": "npm --prefix backend run seed",
+    "test": "npm --prefix backend test",
+    "build": "npm --prefix frontend run build",
+    "check:prod": "node scripts/verify_prod_readiness.js"
+  }
+}

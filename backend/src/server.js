@@ -1,0 +1,94 @@
+const app = require('./app');
+const env = require('./config/env');
+const db = require('./config/db');
+const logger = require('./utils/logger');
+const { seedDatabase } = require('../../database/seed');
+
+let httpServer = null;
+let isShuttingDown = false;
+
+async function verifyCoreTablesExist() {
+  for (const table of ['users', 'products', 'orders']) {
+    await db.query(`SELECT 1 FROM ${table} LIMIT 1`);
+  }
+}
+
+async function gracefulShutdown(signal, exitCode = 0) {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  logger.warn(`Nhận tín hiệu ${signal}, bắt đầu đóng server an toàn...`);
+
+  const forceTimer = setTimeout(() => {
+    logger.error('Graceful shutdown quá thời gian (10s), buộc thoát tiến trình.');
+    process.exit(1);
+  }, 10000);
+  forceTimer.unref();
+
+  try {
+    if (httpServer) {
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+    await db.closeDb();
+    logger.info('Đã đóng HTTP server và kết nối cơ sở dữ liệu an toàn.');
+    process.exit(exitCode);
+  } catch (err) {
+    logger.error('Lỗi khi thực hiện graceful shutdown', { error: err.message });
+    process.exit(1);
+  }
+}
+
+process.on('SIGINT', () => gracefulShutdown('SIGINT', 0));
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM', 0));
+process.on('unhandledRejection', (reason) => {
+  logger.error('Unhandled Promise Rejection', { error: reason?.message || String(reason) });
+});
+process.on('uncaughtException', (err) => {
+  logger.error('Uncaught Exception', { error: err.message, stack: err.stack });
+  gracefulShutdown('UNCAUGHT_EXCEPTION', 1);
+});
+
+async function startServer() {
+  try {
+    env.validateProductionEnv();
+  } catch (err) {
+    logger.error('Kiểm tra cấu hình môi trường thất bại', { env: env.nodeEnv, error: err.message });
+    process.exit(1);
+  }
+
+  try {
+    if (env.seedOnBoot) {
+      // Dev/test (hoặc khi bật SEED_ON_BOOT=true): tự động đảm bảo bảng & seed dữ liệu khi DB rỗng
+      await seedDatabase({ silent: false });
+      db.initDb();
+    } else {
+      db.initDb();
+      await db.pingDb();
+      await verifyCoreTablesExist();
+      logger.info('Đã xác thực kết nối cơ sở dữ liệu & bảng cốt lõi (chế độ Production, tắt auto-seed).');
+    }
+  } catch (err) {
+    logger.error('Không thể kết nối hoặc xác thực cơ sở dữ liệu. Kiểm tra MySQL, biến .env hoặc chạy "npm run seed" trước!', {
+      dbClient: env.dbClient,
+      host: env.db.host,
+      port: env.db.port,
+      database: env.db.database,
+      error: err.message,
+    });
+    process.exit(1);
+  }
+
+  httpServer = app.listen(env.port, '0.0.0.0', () => {
+    logger.info(`GiftCraft Backend API listening on http://localhost:${env.port} (LAN enabled on 0.0.0.0)`, {
+      env: env.nodeEnv,
+      dbClient: env.dbClient,
+      serveFrontend: env.serveFrontend,
+      allowDemoVnpay: env.allowDemoVnpay,
+    });
+  });
+
+  // Giữ kết nối vượt ngưỡng Reverse Proxy / Load Balancer (Nginx, Cloudflare, Render, Railway)
+  httpServer.keepAliveTimeout = 65000;
+  httpServer.headersTimeout = 66000;
+}
+
+startServer();
