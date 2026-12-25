@@ -1,73 +1,84 @@
-# CHƯƠNG 5 — MỤC 5.3: XÂY DỰNG BACKEND VÀ HỆ THỐNG API
+# CHƯƠNG 5: XÂY DỰNG WEBSITE GIFTCRAFT
 
-## 5.3.1. Cấu trúc Modular Monolith và Lớp bảo mật nền tảng
+## 5.1. Công nghệ và công cụ sử dụng
 
-Backend GiftCraft được xây dựng trên **Node.js (v20+)** và **Express.js** theo kiến trúc **Modular Monolith** (`backend/src/`), tách bạch rõ ràng giữa lớp cấu hình (`config/db.js`, `config/env.js`), middleware (`auth.middleware.js`, `error.middleware.js`), tiện ích dùng chung (`vnpay.js`, `stateMachine.js`, `mailer.js`, `sanitize.js`, `logger.js`) và 12 module định tuyến nghiệp vụ (`modules/*/*.routes.js`).
+Hệ thống GiftCraft được xây dựng bằng bộ công nghệ JavaScript toàn phần (Full-stack JavaScript) hiện đại, gọn nhẹ và dễ triển khai:
 
-Các lớp bảo vệ được áp dụng xuyên suốt mọi yêu cầu HTTP tại `backend/src/app.js`:
-- **Bảo mật HTTP Header & CORS:** Sử dụng `helmet` và danh sách `CORS_ORIGINS` nghiêm ngặt ở môi trường production; ẩn header `X-Powered-By`.
-- **Giới hạn tần suất (Rate Limiting):** Áp dụng `express-rate-limit` theo 3 ngưỡng riêng biệt: toàn API (`300 req / 15 phút`), nhóm đăng nhập/OTP (`20 req / 15 phút`) và tạo đơn hàng (`10 req / 10 phút`).
-- **Kiểm soát đầu vào & xử lý lỗi tập trung:** Giới hạn kích thước JSON `1MB`, bắt lỗi cú pháp JSON trả về `HTTP 400`, làm sạch chuỗi chống XSS/HTML injection (`sanitizePlainText`), kiểm tra tham số `:id` nguyên dương và gắn mã `X-Request-Id` để truy vết log JSON có cấu trúc.
-
----
-
-## 5.3.2. Xác thực 2 bước (Gmail OTP), JWT và Phân quyền RBAC
-
-Module `auth` (`backend/src/modules/auth/auth.routes.js`) triển khai luồng đăng ký và quản trị phiên chặt chẽ:
-1. **Đăng ký 2 bước qua Gmail OTP (Zero-bypass):** Endpoint cũ `/api/auth/register` bị khóa để ngăn bỏ qua xác thực. Người dùng bắt buộc gọi `/register/request-otp` (yêu cầu số điện thoại hợp lệ) để nhận mã OTP 6 chữ số gửi qua Gmail SMTP. Mã OTP được băm trước khi lưu vào bảng `email_verifications`, áp dụng thời gian chờ gửi lại `60 giây`, thời hạn hiệu lực và tự động khóa sau `5 lần nhập sai`.
-2. **Bảo vệ đăng nhập & Thu hồi JWT tức thì:** Mật khẩu băm bằng `bcryptjs`. Nếu nhập sai liên tiếp nhiều lần, tài khoản bị tạm khóa (`failed_login_attempts`, `locked_until`) nhằm chống tấn công dò mật khẩu (*Brute-force*). Mỗi người dùng có cột `token_version`: khi đăng xuất (`/logout`) hoặc đổi mật khẩu (`/password`), `token_version` tăng lên `1`, khiến mọi JWT phát hành trước đó lập tức mất hiệu lực khi middleware `requireAuth` đối chiếu DB.
-3. **Phân quyền RBAC:** Middleware `requireRole('admin')` bảo vệ toàn bộ tuyến `/api/admin/*` và các tuyến quản trị trong từng module, trả về `HTTP 403 Forbidden` nếu tài khoản `customer` cố tình gọi trực tiếp qua Postman hoặc trình duyệt.
+| Thành phần | Công nghệ / Thư viện | Mục đích sử dụng |
+|---|---|---|
+| **Frontend** | ReactJS 18, Vite 6, React Router DOM v6 | Xây dựng ứng dụng trang đơn (SPA), tối ưu tốc độ tải bằng `React.lazy` code-splitting. |
+| **Giao diện & Biểu đồ** | Tailwind CSS 3, Lucide Icons, Chart.js (`react-chartjs-2`) | Thiết kế giao diện Responsive chuẩn thương mại điện tử và vẽ biểu đồ thống kê Admin. |
+| **Giao tiếp HTTP** | Axios | Gọi RESTful API, tự đính kèm JWT token và hiển thị thông báo khi server đang khởi động lại. |
+| **Backend** | Node.js (>= 20), Express.js 4 | Xây dựng RESTful API theo kiến trúc Modular Monolith (12 module nghiệp vụ). |
+| **Cơ sở dữ liệu** | MySQL 8.0 (`mysql2`), SQLite (chế độ test/dev) | Lưu trữ 24 bảng chuẩn hóa 3NF, hỗ trợ Transaction InnoDB chống bán vượt tồn kho. |
+| **Bảo mật & Tiện ích** | `bcryptjs`, `jsonwebtoken`, `helmet`, `express-rate-limit`, `nodemailer`, `crypto` | Băm mật khẩu, xác thực JWT, gửi email Gmail OTP, ký chữ ký VNPay `HMAC-SHA512`. |
+| **Kiểm thử & Công cụ** | Node Test Runner (`node:test`), Faker.js, Postman, Git/GitHub, Docker | Viết 25 bộ kiểm thử tự động API, sinh dữ liệu mô phỏng, quản lý mã nguồn và CI/CD. |
 
 ---
 
-## 5.3.3. Gift Box Builder và thuật toán gợi ý quà tặng theo quy tắc
+## 5.2. Nguồn dữ liệu và phương pháp thu thập dữ liệu
 
-### a) Kiểm định & Định giá Hộp quà tự thiết kế (`giftbox.routes.js`)
-Hàm dùng chung `validateAndPriceGiftBox` phục vụ cả API xem trước (`/api/giftbox/preview`) và API tạo đơn (`/api/orders`):
-- Gộp các món quà trùng `product_id` trước khi kiểm tra tồn kho (`stock >= quantity * boxQty`) để tránh lách kiểm tra tồn kho khi gửi nhiều dòng trùng SKU.
-- Tính tổng sức chứa tiêu thụ `Σ (capacity_units[i] × q[i])` và từ chối (`HTTP 400`) nếu vượt `max_capacity` của hộp đã chọn.
-- Giới hạn lời chúc trên thiệp tối đa `100 ký tự`, lọc bỏ thẻ HTML nhưng giữ các ký tự cảm xúc như `<3`, đồng thời bắt buộc chọn mẫu thiệp trả phí nếu khách nhập lời chúc.
-- Tính tổng giá hộp trực tiếp từ giá DB: `P_box + Σ (P_gift[i] × q[i]) + P_card + P_wrap`, đồng thời ẩn hoàn toàn `cost_price` trên mọi API công khai.
-
-### b) Động cơ Gợi ý Quà tặng theo Quy tắc (`recommendation.routes.js`)
-Thay vì sử dụng mô hình AI hộp đen tốn tài nguyên và thiếu minh bạch, GiftCraft cài đặt bộ máy gợi ý dựa trên luật (*Rule-based Scoring Engine*) tại `POST /api/recommendations/suggest`:
-- **Lọc cứng:** Chỉ lấy sản phẩm lẻ đang bán còn tồn kho và các Combo mà **100% sản phẩm thành phần** đều đang hoạt động và đủ tồn kho (`NOT EXISTS` thành phần hết hàng), nằm trong khoảng `[budget_min, budget_max]`.
-- **Chấm điểm minh bạch:** Bắt đầu từ `10 điểm` nền, cộng `+30` khi khớp đối tượng nhận (`recipients`), `+30` khi khớp dịp tặng (`occasions`), `+25` khi khớp sở thích (`hobbies`), cộng thêm `boost_score` từ các quy tắc động Admin cấu hình trong bảng `recommendation_rules`, và `+15` nếu giá sản phẩm nằm trong vùng tối ưu `[45%, 100%]` ngân sách tối đa.
-- Trả về tối đa `12` kết quả có điểm cao nhất kèm danh sách lý do phù hợp (`match_reasons`) giúp khách hàng hiểu rõ vì sao sản phẩm được đề xuất.
+Dữ liệu trên website GiftCraft được phân tách minh bạch thành **dữ liệu sản phẩm thật** và **dữ liệu vận hành mô phỏng** phục vụ kiểm thử, trình diễn:
+- **Dữ liệu sản phẩm thật (đồng bộ từ Google Sheets `products_master`):** Gồm **40 sản phẩm quà tặng thật** (`SP001`–`SP040`) phân bổ đều cho 4 danh mục cốt lõi (*Gấu bông*, *Nến thơm*, *Hoa khô*, *Sổ tay & Bút*) kèm đầy đủ thông số thực tế (mã SKU, tên, mô tả, giá vốn, giá bán, kích thước, chất liệu, màu sắc, trọng lượng, đơn vị sức chứa, bộ thẻ gợi ý và ảnh sản phẩm lưu cục bộ). Script `database/sync_products_master.js` cho phép đồng bộ lặp lại an toàn theo mã SKU mà không gây trùng lặp dữ liệu.
+- **Dữ liệu bao bì và Combo tự thiết kế:** Bổ sung **20 sản phẩm bao bì** gồm 10 mẫu hộp quà (Size S, M, L), 5 mẫu thiệp chúc mừng và 5 kiểu gói quà/ruy băng, cùng **15 Combo quà tặng phối sẵn** (`CB01`–`CB15`) tiết kiệm 10% so với mua lẻ và **10 mã Voucher** phủ đủ các kịch bản (công khai, nhập tay, giảm theo %, giảm cố định, hết hạn, hết lượt).
+- **Dữ liệu mô phỏng (có gắn cờ `is_simulated`):** Script `database/seed.js` sử dụng `@faker-js/faker` sinh tự động **100 khách hàng giả lập** (cộng 2 tài khoản demo Khách hàng/Admin), **300 đơn hàng mô phỏng** có giá trị khớp chính xác giá sản phẩm và **80 đánh giá sản phẩm** từ các đơn đã hoàn tất. Việc mô phỏng này giúp kiểm chứng trực quan biểu đồ doanh thu, lợi nhuận gộp và cảnh báo tồn kho trên trang quản trị.
 
 ---
 
-## 5.3.4. Đặt hàng Nguyên tử (DB Transaction), Tồn kho & Vòng đời Đơn hàng
+## 5.3. Xây dựng chức năng khách hàng
 
-Module `order` (`backend/src/modules/order/order.routes.js`) giải quyết các bài toán khó nhất của thương mại điện tử:
-1. **Chống đặt trùng (Idempotency) & Chống sửa giá:** Sử dụng ràng buộc duy nhất `uq_orders_user_idem (user_id, idempotency_key)` để trả về đơn hàng đã tạo nếu request bị gửi lặp. Toàn bộ đơn giá, phí vận chuyển theo vùng (`inner_city` / `outer_province`) và mức giảm Voucher đều do Backend tính toán từ DB.
-2. **Trừ tồn kho nguyên tử (Atomic Stock Deduction):** Toàn bộ thao tác tạo đơn chạy trong `db.withTransaction()`. Với mỗi SKU cần trừ (từ sản phẩm lẻ, vỏ hộp, thiệp, gói quà, món trong hộp và thành phần combo), hệ thống thực thi câu lệnh nguyên tử:
-   ```sql
-   UPDATE products SET stock = stock - ? WHERE id = ? AND is_active = 1 AND stock >= ?
-   ```
-   Cơ chế khóa mức dòng của InnoDB đảm bảo khi 2 khách hàng cùng đặt chiếc cuối cùng đồng thời, chỉ đúng 1 đơn thành công và đơn còn lại nhận `HTTP 409 Conflict` kèm `ROLLBACK` hoàn toàn, không bao giờ xảy ra tồn kho âm.
-3. **Máy trạng thái đơn hàng (`stateMachine.js`) & Hoàn kho an toàn:**
-   - Quản lý 12 trạng thái hợp lệ (`PENDING_PAYMENT` → `PENDING_CONFIRMATION` → `CONFIRMED` → `PACKING` → `SHIPPING` → `COMPLETED`, cùng các nhánh hủy/lỗi giao/đổi trả).
-   - Khách hàng chỉ được tự hủy đơn khi trạng thái trước `CONFIRMED` và trong vòng `30 phút`.
-   - Hàm `restoreOrderStock` khóa dòng đơn hàng (`SELECT ... FOR UPDATE`), kiểm tra cờ `stock_restored = 0` để tránh hoàn kho 2 lần, hoàn lại chính xác tồn kho từng thành phần (dựa trên snapshot `order_combo_items` và `order_gift_box_items`) và khôi phục lượt sử dụng Voucher (nhưng tôn trọng cờ `is_manually_locked` của Admin).
+Phân hệ khách hàng được xây dựng đầy đủ từ khâu đăng ký tài khoản đến hậu mãi sau mua:
+- **Xác thực 2 bước qua Gmail OTP & quản lý tài khoản (`ProfileAuthPages.jsx`, `auth.routes.js`):** Người dùng đăng ký mới bắt buộc nhập số điện thoại hợp lệ và xác thực mã OTP 6 chữ số gửi về Gmail (chặn bỏ qua bước OTP, giới hạn gửi lại sau 60 giây và khóa sau 5 lần nhập sai). Sau khi đăng nhập, khách hàng có thể chỉnh sửa thông tin cá nhân, địa chỉ mặc định và đổi mật khẩu (tự động vô hiệu hóa mọi JWT cũ).
+- **Trang chủ, danh mục & tìm kiếm lọc đa tiêu chí (`HomePage.jsx`, `ProductsPage.jsx`, `ProductDetailPage.jsx`, `catalog.routes.js`):** Hiển thị sản phẩm nổi bật, danh mục trực quan, tìm kiếm theo từ khóa và kết hợp nhiều bộ lọc (danh mục, khoảng giá, dịp tặng, đối tượng nhận, sắp xếp theo giá/mới nhất) có phân trang. Trang chi tiết hiển thị đầy đủ thông số sản phẩm, đơn vị sức chứa, tồn kho hiện tại và danh sách đánh giá xác thực.
+- **Giỏ hàng đồng bộ DB, Ví Voucher & Theo dõi đơn hàng (`CartCheckoutPage.jsx`, `OrdersPage.jsx`, `cart.routes.js`, `voucher.routes.js`):** Giỏ hàng hỗ trợ đồng thời 3 loại mặt hàng (sản phẩm lẻ, hộp tự thiết kế, combo) và luôn cập nhật giá mới nhất từ máy chủ. Khách hàng có thể lưu Voucher vào ví cá nhân, hệ thống tự xếp hạng mã giảm giá có lợi nhất; khi đặt hàng bắt buộc nhập địa chỉ đủ 3 cấp và chọn lịch giao từ hiện tại trở đi. Trang đơn hàng cho phép theo dõi mốc thời gian trạng thái, tự hủy đơn trước khi xác nhận (trong 30 phút), gửi đánh giá xác thực khi hoàn tất và yêu cầu đổi trả trong 48 giờ.
 
 ---
 
-## 5.3.5. Tích hợp Thanh toán VNPay Sandbox 2.1.0
+## 5.4. Xây dựng chức năng thiết kế hộp quà cá nhân hóa
 
-Tiện ích `backend/src/utils/vnpay.js` tuân thủ đầy đủ đặc tả VNPay v2.1.0:
-- Chuẩn hóa địa chỉ IP khách hàng về định dạng IPv4, lọc bỏ dấu tiếng Việt ở `vnp_OrderInfo`, định dạng thời gian theo múi giờ **GMT+7** (`vnp_CreateDate`, `vnp_ExpireDate = +15 phút`), nhân `100` cho `vnp_Amount` và ký toàn bộ tham số đã sắp xếp theo thứ tự bảng chữ cái bằng thuật toán **`HMAC-SHA512`**.
-- Khi nhận Callback (`/api/payments/vnpay/return` hoặc `/vnpay/ipn`):
-  - Xác thực chữ ký chống tấn công thời gian (*timing attack*) bằng `crypto.timingSafeEqual`.
-  - Đối chiếu nghiêm ngặt `vnp_Amount` trả về phải khớp `amount * 100` của đơn hàng.
-  - Đảm bảo **Idempotency** (gọi IPN nhiều lần không ghi đè hay hoàn kho lặp) và **chống hồi sinh đơn đã hủy** (*anti-zombie order*).
-  - Cung cấp cơ chế tự động hủy đơn VNPay chưa thanh toán quá `15 phút` (`expireUnpaidVnpayOrders`) để giải phóng tồn kho và voucher bị giữ chỗ.
+Tính năng lõi **Gift Box Builder** (`GiftBoxBuilderPage.jsx`, `GiftBoxVisualPreview.jsx`, `giftbox.routes.js`) mang lại trải nghiệm tự tay phối hộp quà trực quan:
+- **Giao diện tương tác 4 bước:** (1) Chọn mẫu hộp quà theo kích thước và sức chứa (`6`, `10`, `15` đơn vị); (2) Chọn các món quà bỏ vào hộp với bộ lọc theo danh mục; (3) Chọn mẫu thiệp chúc mừng và nhập lời chúc cá nhân hóa (tối đa 100 ký tự, có đếm ký tự trực tiếp); (4) Chọn kiểu giấy lụa/ruy băng gói quà.
+- **Mô phỏng trực quan & thanh sức chứa thời gian thực:** Khung xem trước hiển thị hình ảnh mẫu hộp, các món quà đã chọn, thanh tiến độ sức chứa (`used/max`) và tự động khóa nút thêm khi món quà vượt quá sức chứa còn lại hoặc đã hết hàng.
+- **Đồng bộ định giá phía Backend (`validateAndPriceGiftBox`):** Mọi cấu hình hộp quà đều được API `POST /api/giftbox/preview` và `POST /api/orders` kiểm tra lại độc lập: gộp các món trùng `product_id` để kiểm tra tồn kho, xác nhận đã chọn thiệp trả phí nếu có lời chúc, làm sạch thẻ HTML nhưng giữ nguyên ký tự cảm xúc như `<3`, và tính tổng giá hộp trực tiếp từ giá DB (`P_box + Σ (P_gift[i] × q[i]) + P_card + P_wrap`). Nếu khách thiết kế hộp trước khi đăng nhập, cấu hình hộp được bảo lưu và tự động thêm vào giỏ ngay sau khi đăng nhập thành công.
 
 ---
 
-## 5.3.6. Hệ thống Quản trị Admin & Phân tích Tài chính (Analytics)
+## 5.5. Xây dựng chức năng gợi ý quà tặng
 
-Module `analytics` (`backend/src/modules/analytics/analytics.routes.js`) và các tuyến quản trị cung cấp dữ liệu ra quyết định chính xác cho chủ cửa hàng:
-- **Tính doanh thu & lợi nhuận gộp (COGS) không sai số:** Sử dụng truy vấn tổng hợp độc lập trên từng bảng snapshot (`order_items`, `order_gift_boxes`, `order_gift_box_items`, `order_combo_items`) để tính đúng giá vốn hàng bán (gồm cả giá vốn vỏ hộp, thiệp, giấy gói và từng món bên trong), loại bỏ hoàn toàn lỗi nhân Descartes khi `JOIN` nhiều bảng con.
-- **Báo cáo & Cảnh báo vận hành:** Trả dữ liệu cho biểu đồ Chart.js (phân bố trạng thái đơn, top sản phẩm bán chạy), cảnh báo tồn kho thấp (`stock < 5`), hệ thống thông báo đơn hàng mới (`admin_notifications`) và xuất file CSV có xử lý trung hòa ký tự đầu dòng (`=`, `+`, `-`, `@`) nhằm chống lỗ hổng **CSV Formula Injection**.
-- **Kiểm chứng tự động:** Toàn bộ 12 module Backend được bao phủ bởi bộ **25 test suites tự động** (`backend/tests/api.test.js`) đạt **25/25 PASS**, bao gồm kiểm thử đồng thời (concurrency), VNPay callback, bảo mật RBAC, XSS, OTP và kiểm tra tính toàn vẹn lợi nhuận gộp.
+Chức năng **Gift Recommendation** (`RecommendationPage.jsx`, `recommendation.routes.js`) hỗ trợ khách hàng chọn quà nhanh khi chưa biết mua gì:
+- **Biểu mẫu chọn tiêu chí trực quan:** Khách hàng chọn nhanh đối tượng nhận (*Người yêu*, *Bạn bè*, *Mẹ*, *Đồng nghiệp*...), dịp tặng (*Sinh nhật*, *Valentine*, *8/3*, *Kỷ niệm*, *Giáng sinh*, *Tốt nghiệp*...), phong cách/sở thích và nhập khoảng ngân sách mong muốn.
+- **Xử lý lọc và chấm điểm minh bạch (`POST /api/recommendations/suggest`):** Backend lọc bỏ toàn bộ sản phẩm hết hàng hoặc Combo có dù chỉ một thành phần hết hàng/ngừng bán, sau đó áp dụng bảng trọng số cộng điểm (`+10` nền, `+30` đối tượng, `+30` dịp tặng, `+25` sở thích, `+boost_score` từ quy tắc Admin và `+15` khi giá tối ưu từ 45%–100% ngân sách tối đa).
+- **Hiển thị kết quả kèm lý do đề xuất:** Trả về tối đa 12 sản phẩm/combo có điểm cao nhất kèm tỷ lệ phù hợp và các nhãn lý do cụ thể (ví dụ: *Phù hợp tặng Người yêu*, *Hợp dịp Sinh nhật*), cho phép bấm xem chi tiết hoặc thêm thẳng vào giỏ hàng. Nếu ngân sách quá thấp không có sản phẩm phù hợp, hệ thống hiển thị thông báo hướng dẫn người dùng điều chỉnh tiêu chí.
+
+---
+
+## 5.6. Xây dựng chức năng quản trị và thống kê
+
+Khu vực quản trị (`AdminDashboardPage.jsx`, `analytics.routes.js`, `crm.routes.js` và các tuyến `/admin/*`) cung cấp 10 phân hệ quản lý tập trung cho chủ cửa hàng:
+- **Dashboard KPI và Biểu đồ Chart.js:** Hiển thị các chỉ số quan trọng gồm *Doanh thu thực nhận*, *Lợi nhuận gộp thực tế*, *Tổng số đơn hàng*, *Tổng tiền hoàn trả* và *Cảnh báo tồn kho thấp (< 5)*. Hệ thống sử dụng các truy vấn tổng hợp độc lập trên các bảng snapshot (`order_items`, `order_gift_boxes`, `order_gift_box_items`, `order_combo_items`) để tính chính xác giá vốn hàng bán (COGS) gồm cả vỏ hộp, thiệp và gói quà mà không bị lỗi nhân Descartes khi `JOIN` nhiều bảng con.
+- **Quản lý vận hành toàn diện:** Cho phép thêm/sửa/ẩn/nhập kho sản phẩm kèm ghi nhật ký `inventory_logs`; tạo và bật/tắt Combo; xử lý trạng thái đơn hàng theo State Machine kèm gắn mã vận đơn và nhận chuông thông báo đơn mới (`admin_notifications`); quản lý Voucher (kèm khóa thủ công); điều chỉnh quy tắc gợi ý (`recommendation_rules`) và bảng phí vận chuyển; duyệt/phản hồi đánh giá, xử lý đổi trả/hoàn tiền và khóa/mở khóa tài khoản khách hàng (CRM).
+- **Xuất báo cáo CSV an toàn:** Cung cấp chức năng tải danh sách đơn hàng dạng CSV đã xử lý trung hòa các ký tự đầu dòng (`=`, `+`, `-`, `@`) nhằm phòng chống lỗ hổng *CSV Formula Injection* khi mở bằng Excel.
+
+---
+
+## 5.7. Tích hợp thanh toán điện tử
+
+Hệ thống hỗ trợ song song hai phương thức thanh toán **COD (Thanh toán khi nhận hàng)** và **VNPay Sandbox 2.1.0** (`vnpay.js`, `order.routes.js`, `VnpaySandboxPage.jsx`, `PaymentResultPage.jsx`):
+- **Đặt hàng nguyên tử (Atomic Transaction):** Khi tạo đơn hàng (`POST /api/orders`), toàn bộ quá trình kiểm tra giá DB, kiểm tra Voucher (`FOR UPDATE`), lưu đơn hàng/snapshot và trừ tồn kho cho từng SKU (sản phẩm lẻ, vỏ hộp, thiệp, gói quà, quà bên trong và thành phần combo) chạy trong một giao dịch MySQL duy nhất. Câu lệnh `UPDATE products SET stock = stock - ? WHERE id = ? AND is_active = 1 AND stock >= ?` kết hợp khóa dòng InnoDB đảm bảo không bao giờ âm kho khi nhiều khách đặt cùng lúc.
+- **Tạo chữ ký & chuyển hướng VNPay:** Tham số thanh toán được chuẩn hóa địa chỉ IPv4, bỏ dấu tiếng Việt ở `vnp_OrderInfo`, định dạng thời gian theo múi giờ **GMT+7** (`vnp_ExpireDate = +15 phút`), nhân `100` cho `vnp_Amount` và ký bằng thuật toán **`HMAC-SHA512`**.
+- **Xác thực Callback, Idempotency và Tự động hoàn kho:** Tại hai endpoint `/api/payments/vnpay/return` và `/api/payments/vnpay/ipn`, Backend xác thực chữ ký bằng `crypto.timingSafeEqual`, đối chiếu khớp tuyệt đối `vnp_Amount`, đảm bảo xử lý lặp (Idempotency) không ghi đè dữ liệu và chặn hồi sinh đơn đã hủy. Nếu thanh toán thất bại, khách hủy giao dịch hoặc đơn quá hạn **15 phút**, hệ thống tự động chuyển `PAYMENT_FAILED`, hoàn trả toàn bộ tồn kho thành phần (có cờ `stock_restored` chống hoàn lặp) và khôi phục lượt Voucher cho khách.
+
+---
+
+## 5.8. Bảo mật và triển khai website
+
+### 5.8.1. Các lớp bảo mật đã áp dụng
+- **Xác thực và phân quyền:** Mật khẩu băm `bcryptjs`; JWT kèm kiểm tra `token_version` thu hồi ngay khi đăng xuất/đổi mật khẩu; tạm khóa tài khoản chống Brute-force; middleware `requireRole('admin')` chặn mọi truy cập trái quyền từ tài khoản khách hàng (`HTTP 403`).
+- **Bảo vệ API và dữ liệu:** Áp dụng `helmet`, chính sách `CORS_ORIGINS` chặt chẽ trên môi trường production, giới hạn tần suất gọi API bằng `express-rate-limit` (toàn hệ thống, luồng đăng nhập/OTP và luồng đặt hàng), kiểm soát khóa chống đặt trùng `Idempotency-Key`, bỏ qua mọi giá gửi từ Client (*Backend-only Pricing*), lọc bỏ thẻ HTML/script chống XSS và ẩn hoàn toàn giá vốn `cost_price` trên mọi API công khai.
+- **Kiểm chứng tự động:** Toàn bộ hệ thống được bao phủ bởi **25 bộ kiểm thử tự động** (`backend/tests/api.test.js`, đạt **25/25 PASS**) kết hợp script kiểm tra sẵn sàng triển khai (`scripts/verify_prod_readiness.js`) và cấu hình CI tự động trên GitHub Actions (`.github/workflows/ci.yml`).
+
+### 5.8.2. Mô hình triển khai thực tế
+Website GiftCraft được thiết kế sẵn sàng triển khai tách biệt 3 tầng với chi phí miễn phí phù hợp đồ án thực nghiệm:
+- **Cơ sở dữ liệu:** Triển khai trên **Aiven MySQL Free Cloud** hỗ trợ kết nối mã hóa SSL (`DB_SSL=true`), nạp cấu trúc 24 bảng và dữ liệu mẫu qua lệnh `npm run seed`.
+- **Backend API:** Triển khai lên **Render Web Service** thông qua cấu hình chuẩn trong file `render.yaml`, tích hợp endpoint `/api/health` kiểm tra kết nối DB trực tiếp và cơ chế đóng kết nối an toàn (*Graceful Shutdown*).
+- **Frontend SPA:** Triển khai lên **Vercel** với cấu hình `frontend/vercel.json` định tuyến SPA (không lỗi 404 khi tải lại trang) và trỏ biến `VITE_API_URL` về máy chủ Backend API.
