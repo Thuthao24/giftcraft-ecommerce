@@ -30,9 +30,9 @@ Module `auth` (`backend/src/modules/auth/auth.routes.js`) triển khai luồng �
 ### a) Kiểm định & Định giá Hộp quà tự thiết kế (`giftbox.routes.js`)
 Hàm dùng chung `validateAndPriceGiftBox` phục vụ cả API xem trước (`/api/giftbox/preview`) và API tạo đơn (`/api/orders`):
 - Gộp các món quà trùng `product_id` trước khi kiểm tra tồn kho (`stock >= quantity * boxQty`) để tránh lách kiểm tra tồn kho khi gửi nhiều dòng trùng SKU.
-- Tính tổng sức chứa tiêu thụ $\sum (\text{capacity\_units}_i \times q_i)$ và từ chối (`HTTP 400`) nếu vượt `max_capacity` của hộp đã chọn.
+- Tính tổng sức chứa tiêu thụ `Σ (capacity_units[i] × q[i])` và từ chối (`HTTP 400`) nếu vượt `max_capacity` của hộp đã chọn.
 - Giới hạn lời chúc trên thiệp tối đa `100 ký tự`, lọc bỏ thẻ HTML nhưng giữ các ký tự cảm xúc như `<3`, đồng thời bắt buộc chọn mẫu thiệp trả phí nếu khách nhập lời chúc.
-- Tính tổng giá hộp trực tiếp từ giá DB: $P_{\text{box}} + \sum P_{\text{gift},i} q_i + P_{\text{card}} + P_{\text{wrap}}$, đồng thời ẩn hoàn toàn `cost_price` trên mọi API công khai.
+- Tính tổng giá hộp trực tiếp từ giá DB: `P_box + Σ (P_gift[i] × q[i]) + P_card + P_wrap`, đồng thời ẩn hoàn toàn `cost_price` trên mọi API công khai.
 
 ### b) Động cơ Gợi ý Quà tặng theo Quy tắc (`recommendation.routes.js`)
 Thay vì sử dụng mô hình AI hộp đen tốn tài nguyên và thiếu minh bạch, GiftCraft cài đặt bộ máy gợi ý dựa trên luật (*Rule-based Scoring Engine*) tại `POST /api/recommendations/suggest`:
