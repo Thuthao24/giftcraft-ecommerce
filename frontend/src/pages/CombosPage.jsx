@@ -143,7 +143,19 @@ export default function CombosPage() {
 
                 <div className="mt-auto pt-4 flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-xs text-slate-400 line-through">{formatVND(Math.round(c.price / 0.9))}</div>
+                    <div className="text-xs text-slate-400 line-through">
+                      {formatVND(
+                        (() => {
+                          const componentSum = (c.items || []).reduce(
+                            (sum, it) => sum + Number(it.price || 0) * Number(it.quantity || 1),
+                            0
+                          );
+                          return componentSum > Number(c.price)
+                            ? componentSum
+                            : Math.round(Number(c.price) / 0.9 / 1000) * 1000;
+                        })()
+                      )}
+                    </div>
                     <div className="text-lg sm:text-xl font-extrabold text-brand-700">{formatVND(c.price)}</div>
                   </div>
                   <button

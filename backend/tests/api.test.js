@@ -1,6 +1,7 @@
 process.env.NODE_ENV = 'test';
 process.env.DB_CLIENT = 'sqlite';
 process.env.SQLITE_PATH = ':memory:';
+process.env.ADMIN_INITIAL_PASSWORD = 'Admin@123';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -438,7 +439,7 @@ test('Potico Audit Upgrade: Curated Combo atomic component stock deduction, deli
       payment_method: 'COD',
       shipping_method_id: 2,
       delivery_hub: 'Ho Chi Minh',
-      delivery_date: '2026-12-24',
+      delivery_date: new Date(Date.now() + 2 * 86400 * 1000).toISOString().slice(0, 10),
       delivery_time_slot: '13:00–17:00',
       recipient_name: 'Trần Minh Thư',
       recipient_phone: '0908111222',

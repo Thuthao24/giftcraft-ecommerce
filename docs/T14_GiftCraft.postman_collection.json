@@ -1,0 +1,207 @@
+{
+  "info": {
+    "_postman_id": "giftcraft-t14-api-collection-2026",
+    "name": "GiftCraft E-Commerce API (T14)",
+    "description": "Bộ Postman Collection chuẩn hóa cho đồ án GiftCraft (Auth, Catalog, Gift Box Builder, Recommendation, Cart, Voucher, Order COD/VNPay, Admin Dashboard).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api" },
+    { "key": "customerToken", "value": "" },
+    { "key": "adminToken", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "1. Health & Auth",
+      "item": [
+        {
+          "name": "Healthcheck (DB Readiness)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "Login Customer (Auto-save token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.token) pm.collectionVariables.set('customerToken', res.data.token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"khachhang@giftcraft.vn\",\n  \"password\": \"Customer@123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Login Admin (Auto-save token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "const res = pm.response.json();",
+                  "if (res.data && res.data.token) pm.collectionVariables.set('adminToken', res.data.token);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@giftcraft.vn\",\n  \"password\": \"Admin@123\"\n}"
+            },
+            "url": "{{baseUrl}}/auth/login"
+          }
+        },
+        {
+          "name": "Get Current User (/auth/me)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Catalog, Builder & Recommendation",
+      "item": [
+        {
+          "name": "List Categories",
+          "request": { "method": "GET", "url": "{{baseUrl}}/categories" }
+        },
+        {
+          "name": "Search & Filter Products",
+          "request": { "method": "GET", "url": "{{baseUrl}}/products?q=Lavender&max_price=300000" }
+        },
+        {
+          "name": "Gift Box Builder Options",
+          "request": { "method": "GET", "url": "{{baseUrl}}/giftbox/options" }
+        },
+        {
+          "name": "Gift Box Builder Preview & Pricing",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"box_product_id\": 42,\n  \"items\": [{ \"product_id\": 1, \"quantity\": 1 }, { \"product_id\": 11, \"quantity\": 1 }],\n  \"card_product_id\": 51,\n  \"card_message\": \"Chúc mừng sinh nhật thật hạnh phúc!\",\n  \"wrap_product_id\": 56\n}"
+            },
+            "url": "{{baseUrl}}/giftbox/preview"
+          }
+        },
+        {
+          "name": "Rule-based Gift Recommendation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipient\": \"Người yêu\",\n  \"occasion\": \"Sinh nhật\",\n  \"hobby\": \"Lãng mạn\",\n  \"budget_min\": 0,\n  \"budget_max\": 500000\n}"
+            },
+            "url": "{{baseUrl}}/recommendations/suggest"
+          }
+        },
+        {
+          "name": "List Active Combos",
+          "request": { "method": "GET", "url": "{{baseUrl}}/giftbox/combos" }
+        }
+      ]
+    },
+    {
+      "name": "3. Cart, Voucher & Orders",
+      "item": [
+        {
+          "name": "List Public Vouchers",
+          "request": { "method": "GET", "url": "{{baseUrl}}/vouchers/public" }
+        },
+        {
+          "name": "Validate Voucher",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"code\": \"GIFT10\",\n  \"subtotal\": 500000\n}" },
+            "url": "{{baseUrl}}/vouchers/validate"
+          }
+        },
+        {
+          "name": "Create Order (COD + Anti-Price-Tampering)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Idempotency-Key", "value": "postman-order-demo-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"items\": [{ \"product_id\": 1, \"quantity\": 1, \"unit_price\": 1 }],\n  \"payment_method\": \"COD\",\n  \"shipping_method_id\": 1,\n  \"delivery_date\": \"2026-12-28\",\n  \"delivery_time_slot\": \"09:00–12:00\",\n  \"recipient_name\": \"Nguyễn Minh Anh\",\n  \"recipient_phone\": \"0909123456\",\n  \"shipping_address\": \"123 Lê Lợi, Quận 1, TP. Hồ Chí Minh\"\n}"
+            },
+            "url": "{{baseUrl}}/orders"
+          }
+        },
+        {
+          "name": "My Orders",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/orders/my"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Admin Analytics & Management",
+      "item": [
+        {
+          "name": "Admin Dashboard KPIs & Charts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/admin/analytics/dashboard"
+          }
+        },
+        {
+          "name": "Admin List All Orders",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/orders/admin/all"
+          }
+        },
+        {
+          "name": "Admin Low Stock Alerts",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }],
+            "url": "{{baseUrl}}/admin/analytics/low-stock"
+          }
+        },
+        {
+          "name": "RBAC Security Check (Customer -> Admin 403)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/admin/analytics/dashboard"
+          }
+        }
+      ]
+    }
+  ]
+}
