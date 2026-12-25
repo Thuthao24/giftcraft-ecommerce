@@ -104,13 +104,13 @@ test('TC03: RBAC blocks customer from Admin endpoints (HTTP 403)', async () => {
 test('TC04 & TC05: Catalog has 6 active categories, 40 synced Google Sheet gifts + 20 packaging items, search & multi-filter work', async () => {
   const cats = await req('GET', '/api/categories');
   assert.equal(cats.status, 200);
-  assert.equal(cats.json.data.length, 6);
+  assert.equal(cats.json.data.length, 8);
 
   const allProds = await req('GET', '/api/products?limit=100');
-  assert.equal(allProds.json.pagination.total, 60);
+  assert.equal(allProds.json.pagination.total, 80);
 
   const realGifts = await req('GET', '/api/products?item_type=gift&limit=100');
-  assert.equal(realGifts.json.pagination.total, 40);
+  assert.equal(realGifts.json.pagination.total, 60);
 
   const search = await req('GET', '/api/products?q=Lavender&max_price=250000');
   assert.equal(search.status, 200);
@@ -1190,12 +1190,12 @@ test('Google Sheet Sync & Visual Gift Box Builder Integrity: Exact 40 SKUs, stat
 
   // 1. Re-running syncProductsMaster must be idempotent (0 duplicates, 40/40 exact match)
   const syncRes = await syncProductsMaster({ silent: true });
-  assert.equal(syncRes.total_sheet_products, 40);
+  assert.equal(syncRes.total_sheet_products, 60);
   assert.equal(syncRes.inserted, 0);
 
   const giftsRes = await req('GET', '/api/products?item_type=gift&limit=100');
   assert.equal(giftsRes.status, 200);
-  assert.equal(giftsRes.json.data.length, 40);
+  assert.equal(giftsRes.json.data.length, 60);
 
   const bySku = new Map(giftsRes.json.data.map((p) => [p.sku, p]));
   for (const exp of manifest.products) {

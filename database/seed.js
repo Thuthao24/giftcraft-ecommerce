@@ -109,6 +109,8 @@ const CATEGORIES = [
   { slug: 'nen-thom', name: 'Nến thơm', description: 'Nến thơm thư giãn hương tự nhiên' },
   { slug: 'hoa-kho', name: 'Hoa khô', description: 'Hoa khô nghệ thuật lưu giữ kỷ niệm lâu dài' },
   { slug: 'so-tay-but', name: 'Sổ tay & Bút', description: 'Sổ tay bìa da, bút ký tinh tế' },
+  { slug: 'moc-khoa', name: 'Móc khóa', description: 'Móc khóa lưu niệm tinh tế, nhỏ gọn dễ thương' },
+  { slug: 'ly-coc', name: 'Ly, cốc', description: 'Ly sứ, cốc giữ nhiệt và cốc quà tặng thanh lịch' },
   { slug: 'hop-qua', name: 'Hộp quà', description: 'Các mẫu hộp quà cứng cao cấp với nhiều sức chứa' },
   { slug: 'thiep-phu-kien', name: 'Thiệp & Phụ kiện', description: 'Thiệp chúc mừng, giấy gói và ruy băng cao cấp' },
 ];
