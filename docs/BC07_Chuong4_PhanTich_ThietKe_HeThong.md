@@ -31,6 +31,8 @@ GiftCraft áp dụng mô hình **Client–Server tách biệt (Decoupled SPA + M
 
 ## 4.3. Thiết kế các sơ đồ phân tích (Use Case, Activity, Sequence)
 
+![Biểu đồ tuần tự Đặt hàng và Thanh toán VNPay](images/Sequence_Order_VNPay.png)
+
 ### Luồng nghiệp vụ đặt hàng và thanh toán VNPay (Sequence Diagram)
 1. Khách hàng gửi yêu cầu `POST /api/orders` kèm `Authorization: Bearer <JWT>` và `Idempotency-Key`.
 2. Backend mở giao dịch cơ sở dữ liệu (`BEGIN TRANSACTION`), kiểm tra trùng lặp `idempotency_key` để ngăn tạo đơn kép khi người dùng bấm đúp hoặc mất mạng.
@@ -42,6 +44,8 @@ GiftCraft áp dụng mô hình **Client–Server tách biệt (Decoupled SPA + M
 ---
 
 ## 4.4. Thiết kế cơ sở dữ liệu (ERD 24 bảng)
+
+![Sơ đồ ERD cơ sở dữ liệu GiftCraft](images/ERD_GiftCraft.png)
 
 Cơ sở dữ liệu `giftcraft_db` được thiết kế gồm **24 bảng** trên engine **InnoDB**, chia thành 5 nhóm chính:
 1. **Người dùng & Xác thực (3 bảng):** `users`, `email_verifications` (lưu OTP dạng hash SHA-256, giới hạn 5 lần sai, thời hạn & cooldown 60s), `admin_notifications`.

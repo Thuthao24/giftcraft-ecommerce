@@ -15,6 +15,8 @@
 
 ## 2. Sơ đồ ERD (Entity-Relationship Diagram)
 
+![Sơ đồ ERD cơ sở dữ liệu GiftCraft](images/ERD_GiftCraft.png)
+
 ```mermaid
 erDiagram
     users ||--o| carts : "has"
@@ -153,6 +155,8 @@ erDiagram
 ---
 
 ## 3. Biểu đồ tuần tự (Sequence Diagram) — Đặt hàng và Thanh toán VNPay
+
+![Biểu đồ tuần tự Đặt hàng và Thanh toán VNPay](images/Sequence_Order_VNPay.png)
 
 ```mermaid
 sequenceDiagram
