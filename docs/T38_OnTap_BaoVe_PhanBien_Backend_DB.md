@@ -1,7 +1,7 @@
-# T38 — Bộ Câu Hỏi Phản Biện (Q&A) Bảo Vệ Đồ Án — Phần Backend & Database
+# Câu Hỏi Ôn Tập Bảo Vệ Đồ Án — Phần Backend và Cơ Sở Dữ Liệu
 
-**Người sử dụng:** Lê Thị Hồng Thảo (Vai trò C — Backend / Database)  
-**Dự án:** GiftCraft — Website Thương mại điện tử Quà tặng Cá nhân hóa
+**Người thực hiện:** Lê Thị Hồng Thảo  
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft
 
 ---
 

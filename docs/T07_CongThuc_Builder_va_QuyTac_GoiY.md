@@ -1,8 +1,7 @@
-# T07 — Công Thức Sức Chứa Hộp Quà & Ma Trận Quy Tắc Gợi Ý Quà Tặng (Không AI)
+# Công Thức Sức Chứa Hộp Quà và Quy Tắc Gợi Ý Quà Tặng
 
-**Dự án:** GiftCraft — Website Thương mại điện tử Quà tặng Cá nhân hóa  
-**Phụ trách:** Lê Thị Hồng Thảo (Vai trò C — Backend/DB)  
-**Đối chiếu mã nguồn:** `backend/src/modules/giftbox/giftbox.routes.js`, `backend/src/modules/recommendation/recommendation.routes.js`
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
+**Người thực hiện:** Lê Thị Hồng Thảo
 
 ---
 
@@ -49,7 +48,7 @@ TotalAmount = max(0, Subtotal - DiscountAmount + ShippingFee)
 
 ---
 
-## 2. Ma trận Quy tắc Gợi ý Quà tặng (Rule-Based — Không dùng AI)
+## 2. Quy tắc Gợi ý Quà tặng (Rule-Based)
 
 ### 2.1. Bước 1 — Lọc cứng (Hard Filters)
 Chỉ đưa vào tập ứng viên các **sản phẩm lẻ (`item_type = 'gift'`)** và **Combo (`combos`)** thỏa mãn đồng thời:

@@ -1,7 +1,7 @@
-# CHƯƠNG 4: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG (BC07)
+# CHƯƠNG 4: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG
 
-**Học phần / Đồ án:** Website Thương mại điện tử Quà tặng Cá nhân hóa — **GiftCraft**  
-**Người thực hiện:** Lê Thị Hồng Thảo (Vai trò C — Backend / Database)
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
+**Người thực hiện:** Lê Thị Hồng Thảo
 
 ---
 
@@ -34,11 +34,9 @@ GiftCraft áp dụng mô hình **Client–Server tách biệt (Decoupled SPA + M
 
 ---
 
-## 4.3. Thiết kế Sơ đồ Phân tích (Use Case, Activity, Sequence)
+## 4.3. Thiết kế các sơ đồ phân tích (Use Case, Activity, Sequence)
 
-*(Chèn ảnh Sitemap/Figma từ Vai trò A, Use Case & Activity Diagram từ Vai trò D, và Sequence Diagram từ tài liệu `docs/T13_ERD_va_Sequence_Diagram.md`.)*
-
-### Luồng nghiệp vụ lõi: Đặt hàng & Thanh toán VNPay (Sequence Diagram)
+### Luồng nghiệp vụ đặt hàng và thanh toán VNPay (Sequence Diagram)
 1. Khách hàng gửi yêu cầu `POST /api/orders` kèm `Authorization: Bearer <JWT>` và `Idempotency-Key`.
 2. Backend mở giao dịch cơ sở dữ liệu (`BEGIN TRANSACTION`), kiểm tra trùng lặp `idempotency_key` để ngăn tạo đơn kép khi người dùng bấm đúp hoặc mất mạng.
 3. Hệ thống truy vấn trực tiếp giá gốc, sức chứa và trạng thái `is_active` từ MySQL (bỏ qua mọi giá gửi từ trình duyệt), kiểm tra quy tắc vùng vận chuyển và khóa hàng Voucher (`SELECT ... FOR UPDATE`).
@@ -48,11 +46,9 @@ GiftCraft áp dụng mô hình **Client–Server tách biệt (Decoupled SPA + M
 
 ---
 
-## 4.4. Thiết kế Cơ sở dữ liệu (ERD — 24 Bảng Chuẩn hóa 3NF)
+## 4.4. Thiết kế cơ sở dữ liệu (ERD 24 bảng)
 
-*(Chèn ảnh sơ đồ ERD xuất từ `docs/T13_ERD_va_Sequence_Diagram.md`.)*
-
-Cơ sở dữ liệu `giftcraft_db` được thiết kế gồm **24 bảng** trên engine **InnoDB**, chia thành 5 phân nhóm chính:
+Cơ sở dữ liệu `giftcraft_db` được thiết kế gồm **24 bảng** trên engine **InnoDB**, chia thành 5 nhóm chính:
 1. **Người dùng & Xác thực (3 bảng):** `users`, `email_verifications` (lưu OTP dạng hash SHA-256, giới hạn 5 lần sai, thời hạn & cooldown 60s), `admin_notifications`.
 2. **Danh mục, Sản phẩm & Gợi ý (6 bảng):** `categories`, `products` (hợp nhất 4 loại `gift`, `box`, `card`, `wrap` với các thuộc tính `capacity_units`, `max_capacity`, `cost_price`, `price`, `stock`), `combos`, `combo_items`, `inventory_logs`, `recommendation_rules`.
 3. **Giỏ hàng, Khuyến mãi & Vận chuyển (5 bảng):** `carts`, `cart_items`, `vouchers` (hỗ trợ `CLAIMABLE` lưu ví và `MANUAL_CODE` nhập tay, cờ `is_manually_locked`), `user_vouchers`, `shipping_methods` (phân vùng `inner_city`, `outer_province`, `all`).

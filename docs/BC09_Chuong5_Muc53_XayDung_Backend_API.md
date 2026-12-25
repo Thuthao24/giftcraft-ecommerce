@@ -1,7 +1,7 @@
-# CHƯƠNG 5 — MỤC 5.3: XÂY DỰNG BACKEND VÀ HỆ THỐNG API (BC09)
+# CHƯƠNG 5 — MỤC 5.3: XÂY DỰNG BACKEND VÀ HỆ THỐNG API
 
-**Học phần / Đồ án:** Website Thương mại điện tử Quà tặng Cá nhân hóa — **GiftCraft**  
-**Người thực hiện:** Lê Thị Hồng Thảo (Vai trò C — Backend / Database)
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
+**Người thực hiện:** Lê Thị Hồng Thảo
 
 ---
 
@@ -25,7 +25,7 @@ Module `auth` (`backend/src/modules/auth/auth.routes.js`) triển khai luồng �
 
 ---
 
-## 5.3.3. Gift Box Builder & Thuật toán Gợi ý Quà tặng theo Quy tắc (Không AI)
+## 5.3.3. Gift Box Builder và thuật toán gợi ý quà tặng theo quy tắc
 
 ### a) Kiểm định & Định giá Hộp quà tự thiết kế (`giftbox.routes.js`)
 Hàm dùng chung `validateAndPriceGiftBox` phục vụ cả API xem trước (`/api/giftbox/preview`) và API tạo đơn (`/api/orders`):

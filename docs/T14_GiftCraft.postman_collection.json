@@ -1,7 +1,7 @@
 {
   "info": {
     "_postman_id": "giftcraft-t14-api-collection-2026",
-    "name": "GiftCraft E-Commerce API (T14)",
+    "name": "GiftCraft E-Commerce API",
     "description": "Bộ Postman Collection chuẩn hóa cho đồ án GiftCraft (Auth, Catalog, Gift Box Builder, Recommendation, Cart, Voucher, Order COD/VNPay, Admin Dashboard).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

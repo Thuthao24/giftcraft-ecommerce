@@ -1,9 +1,9 @@
-# T14 — API Contract (76 Endpoints) & Pseudocode Thuật Toán Lõi
+# Đặc Tả API (API Contract) và Mã Giả Thuật Toán
 
-**Dự án:** GiftCraft — Website Thương mại điện tử Quà tặng Cá nhân hóa  
-**Phụ trách:** Lê Thị Hồng Thảo (Vai trò C — Backend/DB)  
-**Base URL Local:** `http://localhost:5000/api`  
-**File Postman import trực tiếp:** `docs/T14_GiftCraft.postman_collection.json`
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
+**Người thực hiện:** Lê Thị Hồng Thảo  
+**Địa chỉ API cục bộ:** `http://localhost:5000/api`  
+**Bộ test Postman:** `docs/T14_GiftCraft.postman_collection.json`
 
 ---
 
@@ -23,7 +23,7 @@
 
 ---
 
-## 2. Danh sách đầy đủ API Endpoints (12 Modules — 76 Endpoints)
+## 2. Danh sách các API Endpoints (12 phân hệ)
 
 ### 2.1. Health & Auth (`/api/health`, `/api/auth`)
 | Method | Endpoint | Quyền | Mô tả |
@@ -124,7 +124,7 @@
 
 ---
 
-## 3. Pseudocode 3 Thuật Toán Lõi
+## 3. Mã giả (Pseudocode) các thuật toán chính
 
 ### 3.1. Thuật toán Validate & Tính giá Gift Box (`validateAndPriceGiftBox`)
 ```text

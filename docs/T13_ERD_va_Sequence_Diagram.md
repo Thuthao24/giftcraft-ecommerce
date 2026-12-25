@@ -1,8 +1,8 @@
-# T13 — Thiết Kế Cơ Sở Dữ Liệu (ERD 24 Bảng) & Sequence Diagram
+# Thiết Kế Cơ Sở Dữ Liệu (ERD) và Biểu Đồ Tuần Tự Đặt Hàng
 
-**Dự án:** GiftCraft — Website Thương mại điện tử Quà tặng Cá nhân hóa  
-**Phụ trách:** Lê Thị Hồng Thảo (Vai trò C — Backend/DB)  
-**Đối chiếu mã nguồn:** `database/schema.sql` (MySQL 8.0, InnoDB, `utf8mb4_unicode_ci`, chuẩn hóa 3NF)
+**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
+**Người thực hiện:** Lê Thị Hồng Thảo  
+**Hệ quản trị CSDL:** MySQL 8.0 (InnoDB, `utf8mb4_unicode_ci`, chuẩn hóa 3NF)
 
 ---
 
@@ -20,8 +20,6 @@
 ---
 
 ## 2. Sơ đồ ERD (Entity-Relationship Diagram)
-
-*(Có thể dán trực tiếp mã Mermaid dưới đây vào https://mermaid.live hoặc Draw.io → Arrange → Insert → Advanced → Mermaid để xuất ảnh PNG sắc nét chèn vào Báo cáo.)*
 
 ```mermaid
 erDiagram
@@ -160,7 +158,7 @@ erDiagram
 
 ---
 
-## 3. Sequence Diagram — Đặt hàng (Atomic Transaction) & Thanh toán VNPay Sandbox
+## 3. Biểu đồ tuần tự (Sequence Diagram) — Đặt hàng và Thanh toán VNPay
 
 ```mermaid
 sequenceDiagram
