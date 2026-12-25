@@ -1,10 +1,5 @@
 # CHƯƠNG 4: PHÂN TÍCH VÀ THIẾT KẾ HỆ THỐNG
 
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
-**Người thực hiện:** Lê Thị Hồng Thảo
-
----
-
 ## 4.1. Phân tích yêu cầu chức năng và phi chức năng
 
 ### 4.1.1. Tác nhân hệ thống (Actors)

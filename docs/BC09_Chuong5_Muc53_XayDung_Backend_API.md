@@ -1,10 +1,5 @@
 # CHƯƠNG 5 — MỤC 5.3: XÂY DỰNG BACKEND VÀ HỆ THỐNG API
 
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
-**Người thực hiện:** Lê Thị Hồng Thảo
-
----
-
 ## 5.3.1. Cấu trúc Modular Monolith và Lớp bảo mật nền tảng
 
 Backend GiftCraft được xây dựng trên **Node.js (v20+)** và **Express.js** theo kiến trúc **Modular Monolith** (`backend/src/`), tách bạch rõ ràng giữa lớp cấu hình (`config/db.js`, `config/env.js`), middleware (`auth.middleware.js`, `error.middleware.js`), tiện ích dùng chung (`vnpay.js`, `stateMachine.js`, `mailer.js`, `sanitize.js`, `logger.js`) và 12 module định tuyến nghiệp vụ (`modules/*/*.routes.js`).

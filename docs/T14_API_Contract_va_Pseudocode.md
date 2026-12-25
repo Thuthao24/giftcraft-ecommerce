@@ -1,12 +1,5 @@
 # Đặc Tả API (API Contract) và Mã Giả Thuật Toán
 
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
-**Người thực hiện:** Lê Thị Hồng Thảo  
-**Địa chỉ API cục bộ:** `http://localhost:5000/api`  
-**Bộ test Postman:** `docs/T14_GiftCraft.postman_collection.json`
-
----
-
 ## 1. Quy ước chung API Contract
 - **Content-Type:** `application/json; charset=utf-8`
 - **Xác thực:** Header `Authorization: Bearer <JWT_TOKEN>` (hiệu lực 7 ngày, kiểm tra `token_version` trong DB).

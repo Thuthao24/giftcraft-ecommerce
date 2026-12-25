@@ -1,10 +1,5 @@
 # Câu Hỏi Ôn Tập Bảo Vệ Đồ Án — Phần Backend và Cơ Sở Dữ Liệu
 
-**Người thực hiện:** Lê Thị Hồng Thảo  
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft
-
----
-
 ### Câu 1: Làm sao hệ thống đảm bảo 2 khách hàng cùng đặt chiếc sản phẩm cuối cùng lúc không bị âm kho (Overselling)?
 **Trả lời ngắn gọn:**
 - Toàn bộ quy trình đặt hàng được bọc trong **MySQL InnoDB Transaction** (`db.withTransaction()`).

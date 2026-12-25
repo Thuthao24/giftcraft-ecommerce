@@ -1,11 +1,5 @@
 # Thiết Kế Cơ Sở Dữ Liệu (ERD) và Biểu Đồ Tuần Tự Đặt Hàng
 
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
-**Người thực hiện:** Lê Thị Hồng Thảo  
-**Hệ quản trị CSDL:** MySQL 8.0 (InnoDB, `utf8mb4_unicode_ci`, chuẩn hóa 3NF)
-
----
-
 ## 1. Tổng quan 24 bảng trong `database/schema.sql`
 
 | Nhóm nghiệp vụ | Danh sách bảng | Số lượng |

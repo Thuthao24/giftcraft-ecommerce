@@ -1,10 +1,5 @@
 # Công Thức Sức Chứa Hộp Quà và Quy Tắc Gợi Ý Quà Tặng
 
-**Đề tài:** Website Thương mại điện tử Quà tặng Cá nhân hóa GiftCraft  
-**Người thực hiện:** Lê Thị Hồng Thảo
-
----
-
 ## 1. Quy tắc & Công thức Gift Box Builder
 
 ### 1.1. Đơn vị sức chứa (Capacity Units)
