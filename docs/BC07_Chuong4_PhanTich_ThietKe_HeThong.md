@@ -4,8 +4,8 @@
 
 ### 4.1.1. Các tác nhân sử dụng hệ thống
 Hệ thống thương mại điện tử GiftCraft phục vụ ba nhóm người dùng chính với phạm vi quyền hạn tách biệt:
-- **Khách vãng lai (Guest):** Có thể truy cập trang chủ, duyệt danh mục sản phẩm, tìm kiếm và lọc sản phẩm theo nhiều tiêu chí, xem chi tiết sản phẩm và đánh giá của người mua trước, trải nghiệm công cụ tự thiết kế hộp quà cá nhân hóa (*Gift Box Builder*), sử dụng chức năng gợi ý quà tặng theo quy tắc (*Gift Recommendation*), xem danh sách combo có sẵn và đọc đầy đủ 7 trang chính sách của cửa hàng.
-- **Khách hàng đã đăng nhập (Customer):** Kế thừa toàn bộ quyền của khách vãng lai; đồng thời có thể đăng ký xác thực 2 bước qua Gmail OTP, quản lý hồ sơ và đổi mật khẩu, đồng bộ giỏ hàng trên cơ sở dữ liệu, lưu và áp dụng mã giảm giá (Voucher), đặt hàng thanh toán COD hoặc trực tuyến qua VNPay Sandbox, theo dõi tiến trình vận đơn, tự hủy đơn trước khi cửa hàng xác nhận (trong vòng 30 phút), gửi đánh giá xác thực sau khi hoàn tất đơn và tạo yêu cầu đổi trả/hoàn tiền trong 48 giờ.
+- **Khách vãng lai (Guest):** Có thể truy cập trang chủ, duyệt danh mục sản phẩm, tìm kiếm và lọc sản phẩm theo nhiều tiêu chí, xem chi tiết sản phẩm và đánh giá của người mua trước, trải nghiệm công cụ tự thiết kế hộp quà cá nhân hóa (*Gift Box Builder*), sử dụng chức năng gợi ý quà tặng theo quy tắc (*Gift Recommendation*), xem danh sách combo có sẵn, đọc đầy đủ 7 trang chính sách của cửa hàng, đồng thời thực hiện đăng ký tài khoản xác thực 2 bước qua Gmail OTP và đăng nhập vào hệ thống.
+- **Khách hàng đã đăng nhập (Customer):** Kế thừa toàn bộ quyền của khách vãng lai; sau khi đăng nhập có thể đăng xuất, quản lý hồ sơ và đổi mật khẩu, đồng bộ giỏ hàng trên cơ sở dữ liệu, lưu và áp dụng mã giảm giá (Voucher), đặt hàng thanh toán COD hoặc trực tuyến qua VNPay Sandbox, theo dõi tiến trình vận đơn, tự hủy đơn trước khi cửa hàng xác nhận (trong vòng 30 phút), gửi đánh giá xác thực sau khi hoàn tất đơn và tạo yêu cầu đổi trả/hoàn tiền trong 48 giờ.
 - **Quản trị viên (Admin):** Có quyền truy cập khu vực quản trị (`/admin`) để theo dõi doanh thu thực nhận, lợi nhuận gộp và biểu đồ thống kê (Chart.js), quản lý danh mục, sản phẩm, nhập kho và xem lịch sử biến động tồn kho, quản lý combo quà tặng, xử lý vòng đời đơn hàng, cấu hình mã giảm giá, phương thức vận chuyển, quy tắc gợi ý, duyệt đánh giá, xử lý yêu cầu đổi trả và quản lý tài khoản khách hàng (CRM).
 
 ### 4.1.2. Yêu cầu chức năng
@@ -45,7 +45,7 @@ Hệ thống được thiết kế đáp ứng trọn vẹn 24 chức năng nghi
 
 Sơ đồ Use Case của hệ thống GiftCraft được chia làm hai phân hệ lớn tương ứng với các nhóm tác nhân:
 - **Phân hệ Khách hàng (Guest & Customer):** Gồm nhóm Use Case tài khoản (Đăng ký OTP, Đăng nhập, Quản lý hồ sơ), nhóm khám phá sản phẩm (Xem danh mục, Tìm kiếm & lọc, Xem chi tiết), nhóm cá nhân hóa cốt lõi (**Tự thiết kế hộp quà**, **Gợi ý quà tặng theo quy tắc**, Xem Combo), và nhóm mua sắm (Quản lý giỏ hàng, Lưu/áp Voucher, Đặt hàng, Thanh toán VNPay/COD, Theo dõi/hủy đơn, Đánh giá & Đổi trả).
-- **Phân hệ Quản trị viên (Admin):** Gồm Dashboard thống kê & xuất CSV, Quản lý sản phẩm/danh mục/tồn kho, Quản lý Combo, Quản lý đơn hàng & vận đơn, Quản lý Voucher, Quản lý vận chuyển, Quản lý quy tắc gợi ý, Quản lý đánh giá & đổi trả, và Quản lý khách hàng (CRM).
+- **Phân hệ Quản trị viên (Admin):** Gồm Dashboard thống kê & xuất CSV, Quản lý sản phẩm/danh mục/tồn kho, Quản lý Combo, Quản lý đơn hàng & vận đơn, Quản lý Voucher, Quản lý vận chuyển, Quản lý quy tắc gợi ý, Quản lý đánh giá & đổi trả, và Quản lý khách hàng (CRM). Ngoài ra, hệ thống tích hợp hai tác nhân ngoài là `VNPay Sandbox` (xử lý thanh toán trực tuyến qua quan hệ `<<include>>`) và `Gmail SMTP` (gửi mã OTP xác thực đăng ký), cùng các quan hệ mở rộng `<<extend>>` cho thao tác áp dụng Voucher và chọn thiệp chúc mừng.
 
 ### 4.3.2. Đặc tả các chức năng trọng tâm
 
@@ -61,6 +61,9 @@ Sơ đồ Use Case của hệ thống GiftCraft được chia làm hai phân h�
 ## 4.4. Sơ đồ Activity và Sequence
 
 ### 4.4.1. Sơ đồ hoạt động (Activity Diagram)
+
+![Sơ đồ hoạt động Gift Box Builder và Đặt hàng](images/Activity_GiftBox_Order.png)
+
 Hệ thống tập trung mô tả 3 luồng hoạt động cốt lõi:
 1. **Luồng Gift Box Builder:** Bắt đầu → Chọn mẫu hộp → Lặp chọn món quà (kiểm tra `used_capacity <= max_capacity` và `stock >= qty`) → Chọn thiệp & nhập lời chúc → Chọn gói quà → Tính tổng tiền → Kiểm tra đăng nhập → Lưu vào giỏ hàng DB.
 2. **Luồng Gift Recommendation:** Nhập tiêu chí (đối tượng, dịp, sở thích, ngân sách) → Truy vấn sản phẩm lẻ còn hàng và Combo còn đủ mọi thành phần trong ngưỡng giá → Tính điểm phù hợp theo ma trận quy tắc → Sắp xếp giảm dần theo điểm → Hiển thị tối đa 12 gợi ý kèm lý do phù hợp.
@@ -115,7 +118,7 @@ Giao diện GiftCraft được thiết kế theo phong cách hiện đại, ấm
 ## 4.8. Thiết kế chức năng cá nhân hóa hộp quà và thuật toán gợi ý sản phẩm
 
 ### 4.8.1. Thiết kế chức năng cá nhân hóa hộp quà (Gift Box Builder)
-Mỗi hộp quà có sức chứa tối đa `max_capacity` (Size S = 6, Size M = 10, Size L = 15 đơn vị) và mỗi món quà chiếm `capacity_units` đơn vị (ví dụ phụ kiện nhỏ = 1, nến thơm/sổ tay = 2, gấu bông = 3).
+Mỗi hộp quà có sức chứa tối đa `max_capacity` (Size S = 6, Size M = 10, Size L = 14–15, Size XL = 18 đơn vị) và mỗi món quà chiếm `capacity_units` đơn vị (ví dụ: móc khóa = 1, nến thơm / sổ tay / ly, cốc = 2, gấu bông = 3).
 
 **Công thức kiểm soát sức chứa và tính giá:**
 
