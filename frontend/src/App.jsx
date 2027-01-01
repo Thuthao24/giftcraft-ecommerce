@@ -4,12 +4,16 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import Navbar from './components/Navbar';
 import Footer from './components/Footer';
+import SupportFloatingButton from './components/SupportFloatingButton';
 import ErrorBoundary from './components/ErrorBoundary';
 import ServerWakeNotice from './components/ServerWakeNotice';
+import { isShopAccount, isStoreView } from './utils/adminNav';
 import HomePage from './pages/HomePage';
 import ProductsPage from './pages/ProductsPage';
 
 const CombosPage = lazy(() => import('./pages/CombosPage'));
+const ComboDetailPage = lazy(() => import('./pages/ComboDetailPage'));
+const OrderSuccessPage = lazy(() => import('./pages/OrderSuccessPage'));
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage'));
 const GiftBoxBuilderPage = lazy(() => import('./pages/GiftBoxBuilderPage'));
 const RecommendationPage = lazy(() => import('./pages/RecommendationPage'));
@@ -18,7 +22,7 @@ const PaymentResultPage = lazy(() => import('./pages/PaymentResultPage'));
 const VnpaySandboxPage = lazy(() => import('./pages/VnpaySandboxPage'));
 const OrdersPage = lazy(() => import('./pages/OrdersPage'));
 const AuthPage = lazy(() => import('./pages/ProfileAuthPages').then((m) => ({ default: m.AuthPage })));
-const ProfilePage = lazy(() => import('./pages/ProfileAuthPages').then((m) => ({ default: m.ProfilePage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
 const PolicyPage = lazy(() => import('./pages/PolicyPage'));
 const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
 
@@ -34,14 +38,14 @@ function PageLoader() {
 function AdminRoute({ children }) {
   const { user } = useAuth();
   const location = useLocation();
-  if (!user || user.role !== 'admin') {
+  if (!isShopAccount(user)) {
     return (
       <Navigate
         to="/auth"
         replace
         state={{
           from: location.pathname + location.search,
-          reason: 'Vui lòng đăng nhập bằng tài khoản Quản trị viên để truy cập trang này.',
+          reason: 'Vui lòng đăng nhập bằng tài khoản quản trị hoặc nhân viên để truy cập trang này.',
         }}
       />
     );
@@ -67,10 +71,11 @@ function AuthRoute({ children, reason = 'Vui lòng đăng nhập để tiếp t�
   return children;
 }
 
-function CustomerOnlyRoute({ children, adminRedirect = '/admin', requireLogin = false, reason }) {
+function CustomerOnlyRoute({ children, adminRedirect = '/admin', requireLogin = false, browsable = false, reason }) {
   const { user } = useAuth();
   const location = useLocation();
-  if (user?.role === 'admin') {
+  // FIX-29: "Xem cửa hàng" lets the shop team browse the storefront in its own tab
+  if (isShopAccount(user) && !(browsable && isStoreView())) {
     return <Navigate to={adminRedirect} replace />;
   }
   if (requireLogin && !user) {
@@ -93,7 +98,7 @@ function AppShell() {
   const isBuilder = location.pathname === '/builder';
 
   useEffect(() => {
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    window.scrollTo(0, 0);
   }, [location.pathname]);
 
   return (
@@ -106,20 +111,17 @@ function AppShell() {
       <main className="flex-1">
         <Suspense fallback={<PageLoader />}>
           <Routes>
-          <Route path="/" element={<CustomerOnlyRoute><HomePage /></CustomerOnlyRoute>} />
-          <Route path="/combos" element={<CustomerOnlyRoute><CombosPage /></CustomerOnlyRoute>} />
-          <Route path="/products" element={<CustomerOnlyRoute><ProductsPage /></CustomerOnlyRoute>} />
-          <Route path="/products/:id" element={<CustomerOnlyRoute><ProductDetailPage /></CustomerOnlyRoute>} />
-          <Route path="/builder" element={<CustomerOnlyRoute><GiftBoxBuilderPage /></CustomerOnlyRoute>} />
-          <Route path="/recommend" element={<CustomerOnlyRoute><RecommendationPage /></CustomerOnlyRoute>} />
+          <Route path="/" element={<CustomerOnlyRoute browsable><HomePage /></CustomerOnlyRoute>} />
+          <Route path="/combos" element={<CustomerOnlyRoute browsable><CombosPage /></CustomerOnlyRoute>} />
+          <Route path="/combos/:id" element={<CustomerOnlyRoute browsable><ComboDetailPage /></CustomerOnlyRoute>} />
+          <Route path="/products" element={<CustomerOnlyRoute browsable><ProductsPage /></CustomerOnlyRoute>} />
+          <Route path="/products/:id" element={<CustomerOnlyRoute browsable><ProductDetailPage /></CustomerOnlyRoute>} />
+          <Route path="/builder" element={<CustomerOnlyRoute browsable><GiftBoxBuilderPage /></CustomerOnlyRoute>} />
+          <Route path="/recommend" element={<CustomerOnlyRoute browsable><RecommendationPage /></CustomerOnlyRoute>} />
           <Route
             path="/cart"
             element={
-              <CustomerOnlyRoute
-                requireLogin
-                adminRedirect="/admin?tab=orders"
-                reason="Vui lòng đăng nhập để xem giỏ hàng và đặt mua. Nếu chưa có tài khoản, hãy chọn tab Đăng ký ngay tại đây."
-              >
+              <CustomerOnlyRoute adminRedirect="/admin?tab=orders">
                 <CartCheckoutPage />
               </CustomerOnlyRoute>
             }
@@ -134,6 +136,14 @@ function AppShell() {
               </CustomerOnlyRoute>
             }
           />
+          <Route
+            path="/order-success/:id"
+            element={
+              <CustomerOnlyRoute requireLogin adminRedirect="/admin?tab=orders">
+                <OrderSuccessPage />
+              </CustomerOnlyRoute>
+            }
+          />
           <Route path="/profile" element={<AuthRoute><ProfilePage /></AuthRoute>} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/policy/:slug" element={<PolicyPage />} />
@@ -142,6 +152,7 @@ function AppShell() {
         </Suspense>
       </main>
       <Footer />
+      <SupportFloatingButton />
       <ServerWakeNotice />
     </div>
   );

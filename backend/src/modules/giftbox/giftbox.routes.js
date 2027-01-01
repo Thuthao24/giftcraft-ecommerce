@@ -189,12 +189,80 @@ router.post('/preview', async (req, res, next) => {
   }
 });
 
-// Public active combos with items (AUD-07 Fixed: filters WHERE is_active = 1!)
+function enrichCombo(combo, comboItems, { includeCost = false } = {}) {
+  const items = comboItems || [];
+  const comboPrice = Number(combo.price || 0);
+  const retailTotal = items.reduce(
+    (sum, it) => sum + Number(it.price || 0) * Number(it.quantity || 1),
+    0
+  );
+  const savingsAmount = Math.max(0, retailTotal - comboPrice);
+  const savingsPercent =
+    retailTotal > comboPrice && retailTotal > 0
+      ? Math.round((savingsAmount / retailTotal) * 100)
+      : 0;
+
+  let maxAvailableQty = 0;
+  if (items.length > 0 && items.every((it) => Number(it.is_active) === 1 && Number(it.quantity) > 0)) {
+    maxAvailableQty = Math.min(
+      ...items.map((it) => Math.floor(Math.max(0, Number(it.stock || 0)) / Number(it.quantity || 1)))
+    );
+  }
+
+  const enriched = {
+    ...combo,
+    price: comboPrice,
+    items,
+    retail_total: retailTotal,
+    savings_amount: savingsAmount,
+    savings_percent: savingsPercent,
+    max_available_qty: maxAvailableQty,
+  };
+
+  if (includeCost) {
+    const costTotal = items.reduce(
+      (sum, it) => sum + Number(it.cost_price || 0) * Number(it.quantity || 1),
+      0
+    );
+    enriched.cost_total = costTotal;
+    enriched.is_below_cost = comboPrice < costTotal;
+  }
+
+  return enriched;
+}
+
+async function normalizeAndValidateComboItems(items, exec = db) {
+  if (!Array.isArray(items) || items.length === 0) {
+    throw new AppError(400, 'Combo phải có ít nhất 1 sản phẩm thành phần.');
+  }
+  const merged = new Map();
+  for (const it of items) {
+    const pid = parsePositiveInt(it && it.product_id, 'ID sản phẩm thành phần combo');
+    const qty = Number(it.quantity ?? 1);
+    if (!Number.isInteger(qty) || qty < 1) {
+      throw new AppError(400, 'Số lượng thành phần combo không hợp lệ.');
+    }
+    merged.set(pid, (merged.get(pid) || 0) + qty);
+  }
+
+  const productIds = Array.from(merged.keys());
+  const placeholders = productIds.map(() => '?').join(', ');
+  const [existingProds] = await exec.query(`SELECT id FROM products WHERE id IN (${placeholders})`, productIds);
+  if (existingProds.length !== productIds.length) {
+    const foundSet = new Set(existingProds.map((r) => Number(r.id)));
+    const missing = productIds.find((pid) => !foundSet.has(pid));
+    throw new AppError(404, `Sản phẩm thành phần ID ${missing} không tồn tại.`);
+  }
+
+  return Array.from(merged.entries()).map(([product_id, quantity]) => ({ product_id, quantity }));
+}
+
+// Public active combos with items & real retail_total/savings/max_available_qty (FIX-07; NEVER exposes cost_price!)
 router.get('/combos', async (req, res, next) => {
   try {
     const [combos] = await db.query('SELECT * FROM combos WHERE is_active = 1 ORDER BY id ASC');
     const [items] = await db.query(
-      `SELECT ci.combo_id, ci.product_id, ci.quantity, p.name, p.price, p.stock, p.is_active, p.image_url, p.item_type
+      `SELECT ci.combo_id, ci.product_id, ci.quantity, p.sku, p.name, p.price, p.stock, p.is_active, p.image_url, p.item_type
        FROM combo_items ci JOIN products p ON ci.product_id = p.id`
     );
     const byCombo = {};
@@ -204,19 +272,48 @@ router.get('/combos', async (req, res, next) => {
     }
     res.json({
       success: true,
-      data: combos.map((c) => ({ ...c, items: byCombo[c.id] || [] })),
+      data: combos.map((c) => enrichCombo(c, byCombo[c.id] || [], { includeCost: false })),
     });
   } catch (err) {
     next(err);
   }
 });
 
-// UC16: Admin list ALL combos (including inactive)
+// FIX-18: Public combo detail with component links and real reviews
+router.get('/combos/:id', async (req, res, next) => {
+  try {
+    const id = parsePositiveInt(req.params.id, 'ID combo');
+    const [combos] = await db.query('SELECT * FROM combos WHERE id = ? AND is_active = 1', [id]);
+    if (!combos.length) throw new AppError(404, 'Không tìm thấy combo hoặc combo đã ngừng bán.');
+    const [items] = await db.query(
+      `SELECT ci.combo_id, ci.product_id, ci.quantity, p.sku, p.name, p.description, p.price, p.stock, p.is_active, p.image_url,
+              p.item_type, p.dimensions, p.material, p.capacity_units
+       FROM combo_items ci JOIN products p ON ci.product_id = p.id WHERE ci.combo_id = ? ORDER BY ci.id ASC`,
+      [id]
+    );
+    const [reviews] = await db.query(
+      `SELECT r.id, r.rating, r.packaging_rating, r.comment, r.image_url, r.admin_reply, r.created_at, u.full_name, p.name AS product_name
+       FROM reviews r JOIN users u ON r.user_id = u.id JOIN orders o ON r.order_id = o.id JOIN products p ON r.product_id = p.id
+       WHERE r.combo_id = ? AND r.status = 'VISIBLE' AND o.is_simulated = 0
+       ORDER BY r.id DESC LIMIT 30`,
+      [id]
+    );
+    const avg = reviews.length ? reviews.reduce((s, r) => s + Number(r.rating), 0) / reviews.length : 0;
+    res.json({
+      success: true,
+      data: { ...enrichCombo(combos[0], items), reviews, review_count: reviews.length, avg_rating: Math.round(avg * 10) / 10 },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// UC16: Admin list ALL combos (including inactive, retail_total, cost_total & is_below_cost)
 router.get('/admin/combos', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const [combos] = await db.query('SELECT * FROM combos ORDER BY id DESC');
     const [items] = await db.query(
-      `SELECT ci.combo_id, ci.product_id, ci.quantity, p.name, p.price, p.stock, p.is_active, p.image_url, p.item_type
+      `SELECT ci.combo_id, ci.product_id, ci.quantity, p.sku, p.name, p.price, p.cost_price, p.stock, p.is_active, p.image_url, p.item_type
        FROM combo_items ci JOIN products p ON ci.product_id = p.id`
     );
     const byCombo = {};
@@ -226,7 +323,7 @@ router.get('/admin/combos', requireAuth, requireRole('admin'), async (req, res, 
     }
     res.json({
       success: true,
-      data: combos.map((c) => ({ ...c, items: byCombo[c.id] || [] })),
+      data: combos.map((c) => enrichCombo(c, byCombo[c.id] || [], { includeCost: true })),
     });
   } catch (err) {
     next(err);
@@ -252,19 +349,25 @@ router.post('/admin/combos', requireAuth, requireRole('admin'), async (req, res,
     }
     const safeImageUrl = validateSafeUrl(image_url, 'Ảnh combo');
     const created = await db.withTransaction(async (tx) => {
+      const normalizedItems = await normalizeAndValidateComboItems(items, tx);
       const [resDb] = await tx.query(
         'INSERT INTO combos (code, name, description, price, recipients, occasions, hobbies, image_url, is_active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)',
         [String(code).trim().toUpperCase(), String(name).trim(), description, Number(price), recipients, occasions, hobbies, safeImageUrl]
       );
-      for (const it of items) {
-        const qty = Number(it.quantity || 1);
-        if (!Number.isInteger(qty) || qty < 1) throw new AppError(400, 'Số lượng thành phần combo không hợp lệ.');
+      for (const it of normalizedItems) {
         await tx.query(
           'INSERT INTO combo_items (combo_id, product_id, quantity) VALUES (?, ?, ?)',
-          [resDb.insertId, Number(it.product_id), qty]
+          [resDb.insertId, it.product_id, it.quantity]
         );
       }
-      return { id: resDb.insertId, code: String(code).trim().toUpperCase(), name: String(name).trim(), price: Number(price) };
+      const [comboRows] = await tx.query('SELECT * FROM combos WHERE id = ?', [resDb.insertId]);
+      const [itemRows] = await tx.query(
+        `SELECT ci.combo_id, ci.product_id, ci.quantity, p.sku, p.name, p.price, p.cost_price, p.stock, p.is_active, p.image_url, p.item_type
+         FROM combo_items ci JOIN products p ON ci.product_id = p.id
+         WHERE ci.combo_id = ?`,
+        [resDb.insertId]
+      );
+      return enrichCombo(comboRows[0], itemRows, { includeCost: true });
     });
     res.status(201).json({ success: true, message: 'Tạo combo thành công.', data: created });
   } catch (err) {
@@ -272,7 +375,7 @@ router.post('/admin/combos', requireAuth, requireRole('admin'), async (req, res,
   }
 });
 
-// UC16: Admin update / toggle active combo
+// UC16: Admin update / toggle active combo (FIX-07: supports updating items transactionally, image_url, hobbies & returns enriched cost/retail metrics)
 router.patch('/admin/combos/:id', requireAuth, requireRole('admin'), async (req, res, next) => {
   try {
     const id = parsePositiveInt(req.params.id, 'ID combo');
@@ -281,21 +384,51 @@ router.patch('/admin/combos/:id', requireAuth, requireRole('admin'), async (req,
     const cur = existing[0];
     const nextPrice = req.body.price !== undefined ? Number(req.body.price) : Number(cur.price);
     if (!Number.isFinite(nextPrice) || nextPrice < 0) throw new AppError(400, 'Giá combo không được âm.');
+    const nextImageUrl =
+      req.body.image_url !== undefined ? validateSafeUrl(req.body.image_url, 'Ảnh combo') : cur.image_url;
 
-    await db.query(
-      'UPDATE combos SET name = ?, description = ?, price = ?, occasions = ?, recipients = ?, is_active = ? WHERE id = ?',
-      [
-        req.body.name ?? cur.name,
-        req.body.description ?? cur.description,
-        nextPrice,
-        req.body.occasions ?? cur.occasions,
-        req.body.recipients ?? cur.recipients,
-        req.body.is_active !== undefined ? Number(req.body.is_active) : Number(cur.is_active),
-        id,
-      ]
-    );
-    const [updated] = await db.query('SELECT * FROM combos WHERE id = ?', [id]);
-    res.json({ success: true, message: 'Cập nhật combo thành công.', data: updated[0] });
+    const updated = await db.withTransaction(async (tx) => {
+      let normalizedItems = null;
+      if (req.body.items !== undefined) {
+        normalizedItems = await normalizeAndValidateComboItems(req.body.items, tx);
+      }
+
+      await tx.query(
+        'UPDATE combos SET name = ?, description = ?, price = ?, occasions = ?, recipients = ?, hobbies = ?, image_url = ?, is_active = ? WHERE id = ?',
+        [
+          req.body.name ?? cur.name,
+          req.body.description ?? cur.description,
+          nextPrice,
+          req.body.occasions ?? cur.occasions,
+          req.body.recipients ?? cur.recipients,
+          req.body.hobbies ?? cur.hobbies ?? '',
+          nextImageUrl,
+          req.body.is_active !== undefined ? Number(req.body.is_active) : Number(cur.is_active),
+          id,
+        ]
+      );
+
+      if (normalizedItems !== null) {
+        await tx.query('DELETE FROM combo_items WHERE combo_id = ?', [id]);
+        for (const it of normalizedItems) {
+          await tx.query(
+            'INSERT INTO combo_items (combo_id, product_id, quantity) VALUES (?, ?, ?)',
+            [id, it.product_id, it.quantity]
+          );
+        }
+      }
+
+      const [comboRows] = await tx.query('SELECT * FROM combos WHERE id = ?', [id]);
+      const [itemRows] = await tx.query(
+        `SELECT ci.combo_id, ci.product_id, ci.quantity, p.sku, p.name, p.price, p.cost_price, p.stock, p.is_active, p.image_url, p.item_type
+         FROM combo_items ci JOIN products p ON ci.product_id = p.id
+         WHERE ci.combo_id = ?`,
+        [id]
+      );
+      return enrichCombo(comboRows[0], itemRows, { includeCost: true });
+    });
+
+    res.json({ success: true, message: 'Cập nhật combo thành công.', data: updated });
   } catch (err) {
     next(err);
   }

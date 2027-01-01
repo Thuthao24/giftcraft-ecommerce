@@ -1,6 +1,7 @@
 const app = require('./app');
 const env = require('./config/env');
 const db = require('./config/db');
+const { runRuntimeMigrations } = require('./config/migrate');
 const logger = require('./utils/logger');
 const { seedDatabase } = require('../../database/seed');
 
@@ -60,10 +61,12 @@ async function startServer() {
       // Dev/test (hoặc khi bật SEED_ON_BOOT=true): tự động đảm bảo bảng & seed dữ liệu khi DB rỗng
       await seedDatabase({ silent: false });
       db.initDb();
+      await runRuntimeMigrations({ silent: false });
     } else {
       db.initDb();
       await db.pingDb();
       await verifyCoreTablesExist();
+      await runRuntimeMigrations({ silent: false });
       logger.info('Đã xác thực kết nối cơ sở dữ liệu & bảng cốt lõi (chế độ Production, tắt auto-seed).');
     }
   } catch (err) {

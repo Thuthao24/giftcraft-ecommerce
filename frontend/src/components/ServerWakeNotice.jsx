@@ -22,7 +22,7 @@ export default function ServerWakeNotice() {
     >
       <Loader2 className="w-4 h-4 text-amber-400 animate-spin shrink-0" />
       <span>
-        Máy chủ miễn phí đang khởi động lại, vui lòng chờ thêm vài giây...
+        GiftCraft đang chuẩn bị gian hàng cho bạn, chờ tụi mình vài giây nhé...
       </span>
     </div>
   );

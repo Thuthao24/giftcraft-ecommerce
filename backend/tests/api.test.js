@@ -1,5 +1,9 @@
 process.env.NODE_ENV = 'test';
-process.env.DB_CLIENT = 'sqlite';
+// Set TEST_DB_CLIENT=mysql + DB_NAME=<empty throwaway database> to run the same suite against MySQL
+process.env.DB_CLIENT = process.env.TEST_DB_CLIENT || 'sqlite';
+if (process.env.DB_CLIENT === 'mysql' && !/test/i.test(process.env.DB_NAME || '')) {
+  throw new Error('Refusing to run tests on MySQL unless DB_NAME contains "test".');
+}
 process.env.SQLITE_PATH = ':memory:';
 process.env.ADMIN_INITIAL_PASSWORD = 'Admin@123';
 
@@ -12,6 +16,16 @@ const db = require('../src/config/db');
 const vnpay = require('../src/utils/vnpay');
 const mailer = require('../src/utils/mailer');
 const { seedDatabase } = require('../../database/seed');
+
+// Dates stay valid no matter when the suite runs
+function vnDate(daysAhead) {
+  return new Date(Date.now() + 7 * 3600 * 1000 + daysAhead * 86400 * 1000).toISOString().slice(0, 10);
+}
+
+// SHIPPING requires a real tracking code (FIX-09)
+function statusBody(status) {
+  return status === 'SHIPPING' ? { status, carrier_name: 'GHN', tracking_code: 'GHN-TEST-01' } : { status };
+}
 
 let server;
 let baseUrl;
@@ -439,7 +453,7 @@ test('Potico Audit Upgrade: Curated Combo atomic component stock deduction, deli
       payment_method: 'COD',
       shipping_method_id: 2,
       delivery_hub: 'Ho Chi Minh',
-      delivery_date: new Date(Date.now() + 2 * 86400 * 1000).toISOString().slice(0, 10),
+      delivery_date: vnDate(3),
       delivery_time_slot: '13:00–17:00',
       recipient_name: 'Trần Minh Thư',
       recipient_phone: '0908111222',
@@ -548,7 +562,7 @@ test('Deep Business Logic Audit: Paid card required for message, no past deliver
   });
   assert.equal(pastDate.status, 400);
 
-  // 3. Single-use voucher SINGLE1 restored when order fails / cancelled, and paid VNPay cancel marks REFUNDED
+  // 3. Single-use voucher SINGLE1 restored when order fails / cancelled, and paid VNPay cancel queues a refund
   const ordWithSingleVoucher = await req('POST', '/api/orders', {
     token: customerToken,
     body: {
@@ -582,13 +596,14 @@ test('Deep Business Logic Audit: Paid card required for message, no past deliver
   });
   assert.equal(custTryCancelConfirmed.status, 400);
 
-  // Admin cancels the PAID/CONFIRMED order upon support request -> payment_status REFUNDED & SINGLE1 restored!
+  // Admin cancels the PAID/CONFIRMED order upon support request -> waits in PENDING_REFUND (money not returned yet) & SINGLE1 restored!
   const cancelPaid = await req('POST', `/api/orders/${ordWithSingleVoucher.json.data.order.id}/cancel`, {
     token: adminToken,
     body: { reason: 'Admin hỗ trợ hủy đơn đã trả VNPay' },
   });
   assert.equal(cancelPaid.status, 200);
-  assert.equal(cancelPaid.json.data.payment_status, 'REFUNDED');
+  assert.equal(cancelPaid.json.data.payment_status, 'PAID');
+  assert.equal(cancelPaid.json.data.refund_status, 'PENDING_REFUND');
 
   // Re-validate SINGLE1 -> must be usable again (200)
   const retryVoucher = await req('POST', '/api/vouchers/validate', {
@@ -598,7 +613,7 @@ test('Deep Business Logic Audit: Paid card required for message, no past deliver
   assert.equal(retryVoucher.status, 200);
 
   // 4. Analytics profit & date-filter verification (UC24)
-  const dash = await req('GET', '/api/admin/analytics/dashboard?from=2025-01-01&to=2027-12-31', { token: adminToken });
+  const dash = await req('GET', '/api/admin/analytics/dashboard?from=2025-01-01&to=2099-12-31&include_simulated=1', { token: adminToken });
   assert.equal(dash.status, 200);
   assert.ok(Number(dash.json.data.summary.estimated_cogs) > 0);
   assert.ok(Number(dash.json.data.summary.gross_profit) > 0);
@@ -610,13 +625,13 @@ test('Deep Business Logic Audit: Paid card required for message, no past deliver
 });
 
 test('Shopee/Lazada Voucher Engine: Public vs Manual Secret Code, Upcoming lock, Concurrent Claim Race & Auto-Lock on Exhaustion', async () => {
-  // 1. Secret MANUAL_CODE (VIP20) must NOT appear in /api/vouchers/public, but works manually
+  // 1. Secret MANUAL_CODE (VIP-TEST) must NOT appear in /api/vouchers/public, but works manually
   const pub = await req('GET', '/api/vouchers/public');
   assert.equal(pub.status, 200);
-  assert.equal(pub.json.data.some((v) => v.code === 'VIP20'), false);
+  assert.equal(pub.json.data.some((v) => v.code === 'VIP-TEST'), false);
   const manualOk = await req('POST', '/api/vouchers/validate', {
     token: customerToken,
-    body: { code: 'VIP20', subtotal: 800000 },
+    body: { code: 'VIP-TEST', subtotal: 800000 },
   });
   assert.equal(manualOk.status, 200);
   assert.equal(manualOk.json.data.discount_amount, 150000); // capped at max_discount
@@ -673,12 +688,12 @@ test('Shopee/Lazada Voucher Engine: Public vs Manual Secret Code, Upcoming lock,
   const winnerToken = c1.status === 201 ? customerToken : secondCustomerToken;
   const loserToken = c1.status === 201 ? secondCustomerToken : customerToken;
 
-  // 4. Loser who did NOT save FLASH1 cannot bypass by typing code manually!
+  // 4. FIX-22: all slots are claimed but none used yet, so typing the code by hand still works
   const bypass = await req('POST', '/api/vouchers/validate', {
     token: loserToken,
     body: { code: 'FLASH1', subtotal: 200000 },
   });
-  assert.equal(bypass.status, 400);
+  assert.equal(bypass.status, 200);
 
   // 5. Winner places order with FLASH1 -> succeeds AND auto-locks voucher (is_active = 0, EXHAUSTED)!
   const useFlash = await req('POST', '/api/orders', {
@@ -853,7 +868,7 @@ test('Stage B Audit Verification (AUD-01): Exact multi-item gift box COGS (no Ca
   assert.ok(orderNetRev < expectedOrderCogs); // Guaranteed loss-making order!
 
   for (const st of ['CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED']) {
-    const tr = await req('PATCH', `/api/orders/admin/${oid}/status`, { token: adminToken, body: { status: st } });
+    const tr = await req('PATCH', `/api/orders/admin/${oid}/status`, { token: adminToken, body: statusBody(st) });
     assert.equal(tr.status, 200);
   }
 
@@ -935,12 +950,12 @@ test('Stage B Audit Verification (AUD-02 & AUD-05): VNPay amount check, anti-zom
   });
   assert.equal(codOrd.status, 201);
   for (const st of ['CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED']) {
-    await req('PATCH', `/api/orders/admin/${codOrd.json.data.order.id}/status`, { token: adminToken, body: { status: st } });
+    await req('PATCH', `/api/orders/admin/${codOrd.json.data.order.id}/status`, { token: adminToken, body: statusBody(st) });
   }
   const [codPay] = await db.query('SELECT status FROM payments WHERE order_id = ?', [codOrd.json.data.order.id]);
   assert.equal(codPay[0].status, 'SUCCESS');
 
-  // AUD-05: PAID VNPay order that hits DELIVERY_FAILED must auto-mark payment_status = REFUNDED & payments.status = REFUNDED
+  // AUD-05: PAID VNPay order that hits DELIVERY_FAILED must wait in PENDING_REFUND (FIX-10)
   const vnpFailDeliv = await req('POST', '/api/orders', {
     token: customerToken,
     body: { items: [{ product_id: 5, quantity: 1 }], payment_method: 'VNPAY', recipient_name: 'Fail Deliv', recipient_phone: '0909111001', shipping_address: '123 Lê Lợi, Quận 1, TP. Hồ Chí Minh' },
@@ -954,12 +969,14 @@ test('Stage B Audit Verification (AUD-02 & AUD-05): VNPay amount check, anti-zom
   };
   await req('GET', `/api/payments/vnpay/return?${vnpay.buildSignData(fdParams)}&vnp_SecureHash=${vnpay.createSignature(vnpay.buildSignData(fdParams))}`);
   await req('PATCH', `/api/orders/admin/${fdOid}/status`, { token: adminToken, body: { status: 'PACKING' } });
-  await req('PATCH', `/api/orders/admin/${fdOid}/status`, { token: adminToken, body: { status: 'SHIPPING' } });
+  await req('PATCH', `/api/orders/admin/${fdOid}/status`, { token: adminToken, body: statusBody('SHIPPING') });
   const fdRes = await req('PATCH', `/api/orders/admin/${fdOid}/status`, { token: adminToken, body: { status: 'DELIVERY_FAILED' } });
   assert.equal(fdRes.status, 200);
-  assert.equal(fdRes.json.data.payment_status, 'REFUNDED');
+  assert.equal(fdRes.json.data.payment_status, 'PAID');
+  assert.equal(fdRes.json.data.refund_status, 'PENDING_REFUND');
+  assert.equal(Number(fdRes.json.data.return_stock_pending), 1);
   const [fdPay] = await db.query('SELECT status FROM payments WHERE order_id = ?', [fdOid]);
-  assert.equal(fdPay[0].status, 'REFUNDED');
+  assert.equal(fdPay[0].status, 'PENDING_REFUND');
 });
 
 test('Stage B Audit Verification (AUD-04, AUD-06, AUD-07, AUD-08, AUD-09): Public cost hiding, 48h return window, combo snapshot, DB cart sync & voucher manual lock', async () => {
@@ -992,7 +1009,7 @@ test('Stage B Audit Verification (AUD-04, AUD-06, AUD-07, AUD-08, AUD-09): Publi
   });
   const oldOid = oldDone.json.data.order.id;
   for (const st of ['CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED']) {
-    await req('PATCH', `/api/orders/admin/${oldOid}/status`, { token: adminToken, body: { status: st } });
+    await req('PATCH', `/api/orders/admin/${oldOid}/status`, { token: adminToken, body: statusBody(st) });
   }
   const past72h = new Date(Date.now() - 72 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
   await db.query('UPDATE orders SET completed_at = ? WHERE id = ?', [past72h, oldOid]);
@@ -1009,7 +1026,7 @@ test('Stage B Audit Verification (AUD-04, AUD-06, AUD-07, AUD-08, AUD-09): Publi
   });
   const fOid = freshDone.json.data.order.id;
   for (const st of ['CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED']) {
-    await req('PATCH', `/api/orders/admin/${fOid}/status`, { token: adminToken, body: { status: st } });
+    await req('PATCH', `/api/orders/admin/${fOid}/status`, { token: adminToken, body: statusBody(st) });
   }
   const fRet = await req('POST', '/api/returns', {
     token: customerToken,
@@ -1111,7 +1128,12 @@ test('Stage B Audit Verification (AUD-12 & AUD-13): JWT revocation on logout/pas
   });
   assert.equal(negShip.status, 400);
 
-  // AUD-13: 100% discount VNPay order (0 VND total + freeship) auto-confirms with payment_url = null!
+  // AUD-13: 100% discount VNPay order with in-store pickup (0 VND total) waits for shop review with payment_url = null (FIX-06)
+  const pickup = await req('POST', '/api/shipping/admin/methods', {
+    token: adminToken,
+    body: { code: 'PICKUP_TEST', name: 'Nhận tại cửa hàng (test)', zone: 'inner_city', fee: 0, free_shipping_threshold: 0 },
+  });
+  assert.equal(pickup.status, 201);
   await req('POST', '/api/vouchers/admin', {
     token: adminToken,
     body: {
@@ -1132,6 +1154,7 @@ test('Stage B Audit Verification (AUD-12 & AUD-13): JWT revocation on logout/pas
     body: {
       items: [{ product_id: 9, quantity: 3 }], // SP009 Thú bông voi xám: 3 * 240k = 720k >= 500k freeship!
       voucher_code: 'FREE100',
+      shipping_method_id: pickup.json.data.id,
       payment_method: 'VNPAY',
       recipient_name: 'Zero VND',
       recipient_phone: '0909666777',
@@ -1140,7 +1163,7 @@ test('Stage B Audit Verification (AUD-12 & AUD-13): JWT revocation on logout/pas
   });
   assert.equal(zeroOrd.status, 201);
   assert.equal(Number(zeroOrd.json.data.order.total_amount), 0);
-  assert.equal(zeroOrd.json.data.order.status, 'CONFIRMED');
+  assert.equal(zeroOrd.json.data.order.status, 'PENDING_CONFIRMATION');
   assert.equal(zeroOrd.json.data.order.payment_status, 'PAID');
   assert.equal(zeroOrd.json.data.payment_url, null);
 
@@ -1847,4 +1870,387 @@ test('Pre-Launch Hardening: JSON parse 400, Deep Healthcheck, Param :id guards, 
   } finally {
     Object.assign(env, origSnapshot);
   }
+});
+
+// ---------------------------------------------------------------------------
+// 29-item upgrade (FIX-01 .. FIX-29)
+// ---------------------------------------------------------------------------
+const ADDRESS = '123 Lê Lợi, Quận 1, TP. Hồ Chí Minh';
+let fixUser;
+
+function orderBody(extra) {
+  return { payment_method: 'COD', recipient_name: 'Người Nhận', recipient_phone: '0909123456', shipping_address: ADDRESS, ...extra };
+}
+
+async function placeOrder(body, token = fixUser.token) {
+  const res = await req('POST', '/api/orders', { token, body: orderBody(body) });
+  assert.equal(res.status, 201, res.text);
+  return res.json.data;
+}
+
+async function advance(orderId, ...statuses) {
+  for (const st of statuses) {
+    const res = await req('PATCH', `/api/orders/admin/${orderId}/status`, { token: adminToken, body: statusBody(st) });
+    assert.equal(res.status, 200, res.text);
+  }
+}
+
+async function payVnpay({ order, txn_ref }) {
+  const params = { vnp_TxnRef: txn_ref, vnp_ResponseCode: '00', vnp_TransactionNo: `T${order.id}`, vnp_Amount: String(Math.round(Number(order.total_amount) * 100)) };
+  const data = vnpay.buildSignData(params);
+  return req('GET', `/api/payments/vnpay/return?${data}&vnp_SecureHash=${vnpay.createSignature(data)}`);
+}
+
+async function stockOf(productId) {
+  const [rows] = await db.query('SELECT stock FROM products WHERE id = ?', [productId]);
+  return Number(rows[0].stock);
+}
+
+async function waitFor(check) {
+  for (let i = 0; i < 50; i += 1) {
+    if (await check()) return true;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return false;
+}
+
+test('FIX setup: dedicated customer and enough stock', async () => {
+  const reg = await registerWithGmailOtp({ full_name: 'Khách Nâng Cấp', email: 'fix29@test.vn', password: 'Password123' });
+  assert.equal(reg.status, 201);
+  fixUser = { token: reg.json.data.token, id: reg.json.data.user.id };
+  await db.query("UPDATE products SET stock = 500 WHERE item_type = 'gift'");
+});
+
+test('FIX-01 & FIX-25: admin screens hide simulated data by default and expose it on demand', async () => {
+  const real = await req('GET', '/api/orders/admin/all?limit=100', { token: adminToken });
+  assert.ok(real.json.data.every((o) => Number(o.is_simulated) === 0));
+  const all = await req('GET', '/api/orders/admin/all?limit=100&include_simulated=1', { token: adminToken });
+  assert.ok(all.json.pagination.total >= real.json.pagination.total + 30);
+
+  const crm = await req('GET', '/api/admin/crm/customers?limit=5&page=1', { token: adminToken });
+  assert.ok(crm.json.data.length <= 5);
+  assert.ok(crm.json.data.every((c) => !c.email.endsWith('.demo')));
+  const found = await req('GET', '/api/admin/crm/customers?q=fix29', { token: adminToken });
+  assert.equal(found.json.pagination.total, 1);
+  assert.equal(found.json.data[0].tier, 'Khách mới');
+  const vip = await req('GET', `/api/admin/crm/customers?include_simulated=1&limit=200&tier=${encodeURIComponent('VIP')}`, { token: adminToken });
+  assert.ok(vip.json.data.every((c) => c.tier === 'VIP'));
+});
+
+test('FIX-03: an unpaid VNPay order older than 15 minutes is released by the health ping', async () => {
+  const before = await stockOf(12);
+  const placed = await placeOrder({ items: [{ product_id: 12, quantity: 2 }], payment_method: 'VNPAY' });
+  const session = await req('GET', `/api/payments/vnpay/session/${placed.txn_ref}`);
+  assert.ok(session.json.data.remaining_seconds > 800 && session.json.data.remaining_seconds <= 900);
+  assert.equal(await stockOf(12), before - 2);
+
+  const old = new Date(Date.now() - 16 * 60000).toISOString().replace('T', ' ').slice(0, 19);
+  await db.query('UPDATE orders SET created_at = ? WHERE id = ?', [old, placed.order.id]);
+  assert.equal((await req('GET', '/api/health')).status, 200);
+  assert.equal(await stockOf(12), before);
+  const [rows] = await db.query('SELECT status FROM orders WHERE id = ?', [placed.order.id]);
+  assert.equal(rows[0].status, 'PAYMENT_FAILED');
+});
+
+test('FIX-04 & FIX-13: cart caps combos by component stock, reports shared demand, edits messages in place', async () => {
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+  const gift = combo.items.find((i) => i.item_type === 'gift');
+  const before = await stockOf(gift.product_id);
+  await db.query('UPDATE products SET stock = 3 WHERE id = ?', [gift.product_id]);
+
+  const tooMany = await req('POST', '/api/cart/items', { token: fixUser.token, body: { item_kind: 'combo', combo_id: combo.id, quantity: 4 } });
+  assert.equal(tooMany.status, 409);
+  await req('POST', '/api/cart/items', { token: fixUser.token, body: { item_kind: 'combo', combo_id: combo.id, quantity: 2 } });
+  await req('POST', '/api/cart/items', { token: fixUser.token, body: { product_id: gift.product_id, quantity: 2 } });
+  const cart = (await req('GET', '/api/cart', { token: fixUser.token })).json.data;
+  assert.equal(cart.combos[0].max_qty, 3);
+  const conflict = cart.stock_conflicts.find((c) => c.product_id === gift.product_id);
+  assert.equal(conflict.needed, 4);
+  assert.equal(conflict.available, 3);
+
+  const edited = await req('PUT', `/api/cart/items/${cart.combos[0].cart_item_id}/config`, { token: fixUser.token, body: { card_message: 'Lời chúc mới' } });
+  assert.equal(edited.json.data.combos[0].card_message, 'Lời chúc mới');
+  await req('DELETE', '/api/cart', { token: fixUser.token });
+  await db.query('UPDATE products SET stock = ? WHERE id = ?', [before, gift.product_id]);
+});
+
+test('FIX-15: guest cart preview uses live prices, caps stock and stores nothing', async () => {
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+  const boxes = (await req('GET', '/api/products?item_type=box&limit=5')).json.data;
+  const [before] = await db.query('SELECT COUNT(*) AS n FROM cart_items');
+  const res = await req('POST', '/api/cart/preview', {
+    body: {
+      items: [{ product_id: 1, quantity: 2, price: 1 }, { product_id: 2, quantity: 99999 }, { product_id: 999999, quantity: 1 }],
+      combos: [{ uid: 'g-1', combo_id: combo.id, quantity: 1, card_message: 'Chúc mừng' }],
+      custom_boxes: [{ uid: 'g-2', box_product_id: boxes[0].id, items: [{ product_id: 1, quantity: 1 }], quantity: 1 }],
+    },
+  });
+  assert.equal(res.status, 200, res.text);
+  const { items, combos, custom_boxes: customBoxes, warnings } = res.json.data;
+  assert.equal(items.length, 2);
+  assert.ok(items[0].price > 1);
+  assert.equal(items[1].quantity, items[1].stock);
+  assert.equal(warnings.length, 1);
+  assert.equal(combos[0].uid, 'g-1');
+  assert.equal(customBoxes[0].id, 'g-2');
+  const [after] = await db.query('SELECT COUNT(*) AS n FROM cart_items');
+  assert.equal(Number(after[0].n), Number(before[0].n));
+  assert.equal((await req('POST', '/api/cart/preview', { body: { items: 'x', combos: [null] } })).status, 200);
+});
+
+test('FIX-05, FIX-10 & FIX-22: failed delivery waits for the parcel, refund and voucher are handled once', async () => {
+  const v = await req('POST', '/api/vouchers/admin', {
+    token: adminToken,
+    body: { code: 'ONCE1', distribution_type: 'MANUAL_CODE', discount_type: 'fixed', discount_value: 10000, min_order_value: 0, usage_limit: 1, per_user_limit: 1, start_at: '2026-01-01T00:00:00.000Z', end_at: '2099-01-01T00:00:00.000Z' },
+  });
+  assert.equal(v.status, 201);
+  const placed = await placeOrder({ items: [{ product_id: 13, quantity: 2 }], payment_method: 'VNPAY', voucher_code: 'ONCE1' });
+  const oid = placed.order.id;
+  assert.equal((await payVnpay(placed)).status, 200);
+  const afterSale = await stockOf(13);
+
+  await advance(oid, 'PACKING');
+  const noTracking = await req('PATCH', `/api/orders/admin/${oid}/status`, { token: adminToken, body: { status: 'SHIPPING', carrier_name: 'GHN' } });
+  assert.equal(noTracking.status, 400);
+  await advance(oid, 'SHIPPING', 'DELIVERY_FAILED');
+  assert.equal(await stockOf(13), afterSale);
+  const again = await req('POST', '/api/vouchers/validate', { token: fixUser.token, body: { code: 'ONCE1', subtotal: 100000 } });
+  assert.equal(again.status, 200);
+
+  const tooMuch = await req('POST', `/api/orders/admin/${oid}/confirm-return-receipt`, { token: adminToken, body: { restock_items: [{ product_id: 13, quantity: 3 }] } });
+  assert.equal(tooMuch.status, 400);
+  const receipt = await req('POST', `/api/orders/admin/${oid}/confirm-return-receipt`, { token: adminToken, body: { restock_items: [{ product_id: 13, quantity: 1 }], damaged_note: '1 món vỡ' } });
+  assert.equal(receipt.status, 200);
+  assert.equal(await stockOf(13), afterSale + 1);
+
+  // Re-sending the same status must not queue the same parcel for restocking again
+  await advance(oid, 'DELIVERY_FAILED');
+  const twice = await req('POST', `/api/orders/admin/${oid}/confirm-return-receipt`, { token: adminToken, body: { restock_items: [{ product_id: 13, quantity: 1 }] } });
+  assert.equal(twice.status, 409);
+
+  const refund = await req('POST', `/api/orders/admin/${oid}/complete-refund`, { token: adminToken, body: { refund_amount_actual: 50000, refund_reference: 'FT001' } });
+  assert.equal(refund.status, 200);
+  assert.equal(refund.json.data.refund_status, 'REFUNDED');
+  const [pay] = await db.query('SELECT status FROM payments WHERE order_id = ?', [oid]);
+  assert.equal(pay[0].status, 'REFUNDED');
+  assert.equal((await req('POST', `/api/orders/admin/${oid}/complete-refund`, { token: adminToken, body: {} })).status, 400);
+  assert.ok(await waitFor(() => mailer.getTestCustomerEmails('fix29@test.vn').some((m) => m.kind === 'REFUNDED' && JSON.stringify(m.rows).includes('FT001'))));
+});
+
+test('FIX-06: freeship is decided by the amount left after the voucher', async () => {
+  const [p] = await db.query('SELECT price FROM products WHERE id = 9');
+  const price = Number(p[0].price);
+  const [m] = await db.query("SELECT * FROM shipping_methods WHERE code = 'OUTER_STD'");
+  const base = { shipping_method_id: m[0].id, delivery_hub: 'Hà Nội', subtotal: 520000 };
+  const full = await req('POST', '/api/shipping/calculate', { body: base });
+  assert.equal(full.json.data.shipping_fee, 0);
+  assert.equal(full.json.data.shipping_subsidy, Number(m[0].fee));
+  const discounted = await req('POST', '/api/shipping/calculate', { body: { ...base, discount_amount: 50000 } });
+  assert.equal(discounted.json.data.shipping_fee, Number(m[0].fee));
+  assert.ok(price > 0);
+
+  // FIX-21: capped subsidy
+  await req('PUT', `/api/shipping/admin/methods/${m[0].id}`, { token: adminToken, body: { max_freeship_discount: 15000 } });
+  const capped = await req('POST', '/api/shipping/calculate', { body: base });
+  assert.equal(capped.json.data.shipping_fee, Number(m[0].fee) - 15000);
+  await req('PUT', `/api/shipping/admin/methods/${m[0].id}`, { token: adminToken, body: { max_freeship_discount: '' } });
+});
+
+test('FIX-08: standard delivery and other provinces cannot be booked for today', async () => {
+  const inner = await req('POST', '/api/orders', { token: fixUser.token, body: orderBody({ items: [{ product_id: 14, quantity: 1 }], shipping_method_id: 1, delivery_date: vnDate(0) }) });
+  assert.equal(inner.status, 400);
+  const outer = await req('POST', '/api/orders', {
+    token: fixUser.token,
+    body: orderBody({ items: [{ product_id: 14, quantity: 1 }], shipping_address: '1 Trần Phú, Quận Ba Đình, Hà Nội', delivery_hub: 'Hà Nội', delivery_date: vnDate(0) }),
+  });
+  assert.equal(outer.status, 400);
+});
+
+test('FIX-12: password reset by OTP revokes sessions; VNPay order can switch to COD and be reordered', async () => {
+  const reg = await registerWithGmailOtp({ full_name: 'Quên Mật Khẩu', email: 'forgot@test.vn', password: 'OldPassword1' });
+  assert.equal((await req('POST', '/api/auth/forgot-password/request-otp', { body: { email: 'forgot@test.vn' } })).status, 200);
+  const { otpCode } = mailer.getLastTestEmail('forgot@test.vn');
+  const wrong = await req('POST', '/api/auth/forgot-password/reset', { body: { email: 'forgot@test.vn', otp_code: otpCode === '111111' ? '222222' : '111111', new_password: 'NewPassword1' } });
+  assert.equal(wrong.status, 400);
+  const ok = await req('POST', '/api/auth/forgot-password/reset', { body: { email: 'forgot@test.vn', otp_code: otpCode, new_password: 'NewPassword1' } });
+  assert.equal(ok.status, 200);
+  assert.equal((await req('GET', '/api/auth/me', { token: reg.json.data.token })).status, 401);
+  assert.equal((await req('POST', '/api/auth/login', { body: { email: 'forgot@test.vn', password: 'NewPassword1' } })).status, 200);
+
+  const placed = await placeOrder({ items: [{ product_id: 15, quantity: 1 }], payment_method: 'VNPAY' });
+  const cod = await req('POST', `/api/orders/${placed.order.id}/switch-to-cod`, { token: fixUser.token });
+  assert.equal(cod.json.data.payment_method, 'COD');
+  assert.equal(cod.json.data.status, 'PENDING_CONFIRMATION');
+  const re = await req('POST', `/api/orders/${placed.order.id}/reorder`, { token: fixUser.token });
+  assert.equal(re.json.data.added_count, 1);
+  await req('DELETE', '/api/cart', { token: fixUser.token });
+});
+
+test('FIX-14, FIX-20 & FIX-29: honest match percent, suggested box within limits, rule CRUD', async () => {
+  const none = await req('POST', '/api/recommendations/suggest', { body: { recipient: 'Không tồn tại', budget_max: 600000 } });
+  assert.ok(none.json.data.suggestions.every((s) => s.match_percent === 0));
+  const some = await req('POST', '/api/recommendations/suggest', { body: { recipient: 'Bạn bè', occasion: 'Sinh nhật', budget_max: 600000 } });
+  const box = some.json.data.suggested_box;
+  assert.ok(box.items.length >= 2 && box.total_price <= 600000 && box.used_capacity <= box.box.max_capacity);
+
+  const rule = await req('POST', '/api/recommendations/admin/rules', { token: adminToken, body: { name: 'Quy tắc thử', recipient_tag: 'Bạn bè', boost_score: 10 } });
+  const upd = await req('PATCH', `/api/recommendations/admin/rules/${rule.json.data.id}`, { token: adminToken, body: { hobby_tag: 'Dễ thương' } });
+  assert.equal(upd.json.data.hobby_tag, 'Dễ thương');
+  assert.equal(upd.json.data.recipient_tag, 'Bạn bè');
+  assert.equal((await req('DELETE', `/api/recommendations/admin/rules/${rule.json.data.id}`, { token: adminToken })).status, 200);
+});
+
+test('FIX-17 & FIX-18: product stats, pairing, back-in-stock email and combo detail', async () => {
+  const best = await req('GET', '/api/products?item_type=gift&sort=best_selling&limit=50');
+  const sold = best.json.data.map((p) => Number(p.sold_count));
+  assert.deepEqual(sold, [...sold].sort((a, b) => b - a));
+  const picked = await req('GET', '/api/products?ids=3,5,abc');
+  assert.deepEqual(picked.json.data.map((p) => p.id).sort(), [3, 5]);
+  assert.equal((await req('GET', '/api/products?ids=')).json.data.length, 0);
+  const detail = await req('GET', '/api/products/1');
+  assert.ok(detail.json.data.related_products.length > 0);
+  assert.ok(detail.json.data.frequently_paired.every((p) => p.cost_price === undefined));
+
+  await db.query('UPDATE products SET stock = 0 WHERE id = 20');
+  assert.equal((await req('POST', '/api/products/20/stock-alert', { body: { email: 'cho@test.vn' } })).status, 201);
+  assert.equal((await req('POST', '/api/products/21/stock-alert', { body: { email: 'cho@test.vn' } })).status, 400);
+  await req('POST', '/api/admin/products/20/restock', { token: adminToken, body: { quantity: 500 } });
+  assert.ok(await waitFor(() => mailer.getTestCustomerEmails('cho@test.vn').length === 1));
+
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[1];
+  const comboDetail = await req('GET', `/api/giftbox/combos/${combo.id}`);
+  assert.equal(comboDetail.json.data.retail_total, combo.items.reduce((s, i) => s + Number(i.price) * Number(i.quantity), 0));
+  assert.equal(comboDetail.text.includes('cost_'), false);
+  assert.equal((await req('GET', '/api/giftbox/combos/999999')).status, 404);
+});
+
+test('FIX-21, FIX-23 & FIX-27: address book, customer emails and partial checkout', async () => {
+  for (const pid of [16, 17]) await req('POST', '/api/cart/items', { token: fixUser.token, body: { product_id: pid, quantity: 1 } });
+  const cart = (await req('GET', '/api/cart', { token: fixUser.token })).json.data;
+  const line = cart.items.find((i) => i.product_id === 16);
+  const placed = await placeOrder({
+    items: [{ product_id: 16, quantity: 1 }], cart_item_ids: [line.cart_item_id], save_address: true,
+    is_gift_for_other: true, sender_name: 'Người Gửi', sender_phone: '0911222333', delivery_note: 'Gọi trước khi giao',
+  });
+  const left = (await req('GET', '/api/cart', { token: fixUser.token })).json.data;
+  assert.deepEqual(left.items.map((i) => i.product_id), [17]);
+  assert.equal(placed.order.delivery_note, 'Gọi trước khi giao');
+  await req('DELETE', '/api/cart', { token: fixUser.token });
+
+  const book = (await req('GET', '/api/auth/addresses', { token: fixUser.token })).json.data;
+  assert.equal(book.length, 1);
+  assert.equal(Number(book[0].is_default), 1);
+  const addr = { label: 'Cơ quan', recipient_name: 'Anh Ba', recipient_phone: '0909000999', province: 'Hà Nội', district: 'Ba Đình', street: '1 Trần Phú' };
+  const second = await req('POST', '/api/auth/addresses', { token: fixUser.token, body: { ...addr, is_default: true } });
+  assert.equal(second.json.data.filter((a) => Number(a.is_default)).length, 1);
+  assert.equal((await req('POST', '/api/auth/addresses', { token: fixUser.token, body: addr })).status, 201);
+  assert.equal((await req('POST', '/api/auth/addresses', { token: fixUser.token, body: addr })).status, 400);
+  const foreign = await req('DELETE', `/api/auth/addresses/${book[0].id}`, { token: secondCustomerToken });
+  assert.equal(foreign.status, 404);
+  const removed = await req('DELETE', `/api/auth/addresses/${second.json.data[0].id}`, { token: fixUser.token });
+  assert.equal(removed.json.data.filter((a) => Number(a.is_default)).length, 1);
+
+  await advance(placed.order.id, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+  const kinds = () => mailer.getTestCustomerEmails('fix29@test.vn').filter((m) => JSON.stringify(m.rows).includes(placed.order.order_code)).map((m) => m.kind);
+  assert.ok(await waitFor(() => ['CREATED', 'SHIPPING', 'COMPLETED'].every((k) => kinds().includes(k))));
+
+  const me = await req('GET', '/api/auth/me', { token: fixUser.token });
+  assert.equal(me.json.data.loyalty_stats.completed_orders, 1);
+});
+
+test('FIX-22: a running voucher can be edited but its value is frozen after first use', async () => {
+  const list = (await req('GET', '/api/vouchers/admin', { token: adminToken })).json.data;
+  const used = list.find((v) => v.code === 'GIFT10');
+  const ok = await req('PATCH', `/api/vouchers/admin/${used.id}`, { token: adminToken, body: { max_discount: 60000, per_user_limit: 4, end_at: '2098-01-01T00:00:00+07:00' } });
+  assert.equal(ok.status, 200);
+  const [row] = await db.query('SELECT max_discount, per_user_limit, is_active FROM vouchers WHERE id = ?', [used.id]);
+  assert.deepEqual([Number(row[0].max_discount), Number(row[0].per_user_limit), Number(row[0].is_active)], [60000, 4, 1]);
+  assert.equal((await req('PATCH', `/api/vouchers/admin/${used.id}`, { token: adminToken, body: { discount_value: 50 } })).status, 400);
+  const pub = (await req('GET', '/api/vouchers/public')).json;
+  assert.ok(pub.upcoming.some((v) => v.code === 'FUTURE2028'));
+  assert.ok(pub.active.every((v) => v.computed_status !== 'UPCOMING'));
+});
+
+test('FIX-24 & FIX-25: returns (2 tries, faulty items, bank), review edit once, low rating alert', async () => {
+  const placed = await placeOrder({ items: [{ product_id: 18, quantity: 2 }] });
+  const oid = placed.order.id;
+  await advance(oid, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+
+  const rev = await req('POST', '/api/reviews', { token: fixUser.token, body: { order_id: oid, product_id: 18, rating: 2, packaging_rating: 4, comment: 'Hơi thất vọng' } });
+  assert.equal(rev.status, 201);
+  const edit = (rating) => req('PUT', `/api/reviews/${rev.json.data.id}`, { token: fixUser.token, body: { rating } });
+  assert.equal((await edit(4)).status, 200);
+  assert.equal((await edit(5)).status, 400);
+  const four = await req('GET', '/api/reviews/admin?rating=4&unreplied=1', { token: adminToken });
+  assert.ok(four.json.data.some((r) => r.id === rev.json.data.id));
+  const low = await req('GET', '/api/reviews/admin?max_rating=3&limit=100', { token: adminToken });
+  assert.equal(low.status, 200);
+  assert.ok(low.json.data.every((r) => r.rating <= 3) && !low.json.data.some((r) => r.id === rev.json.data.id));
+  assert.equal((await req('GET', '/api/reviews/admin?max_rating=9', { token: adminToken })).status, 400);
+
+  const body = { order_id: oid, request_type: 'REFUND', reason: 'Một món bị vỡ', faulty_items: [{ product_id: 18, quantity: 1 }], bank_name: 'VCB', bank_account: '0123 456 789', bank_holder: 'NGUYEN A' };
+  assert.equal((await req('POST', '/api/returns', { token: fixUser.token, body: { ...body, faulty_items: [{ product_id: 18, quantity: 3 }] } })).status, 400);
+  assert.equal((await req('POST', '/api/returns', { token: fixUser.token, body: { ...body, bank_holder: '' } })).status, 400);
+  const reject = async () => {
+    const r = await req('POST', '/api/returns', { token: fixUser.token, body });
+    assert.equal(r.status, 201, r.text);
+    await req('PATCH', `/api/returns/admin/${r.json.data.id}`, { token: adminToken, body: { status: 'REJECTED' } });
+  };
+  await reject();
+  await reject();
+  assert.equal((await req('POST', '/api/returns', { token: fixUser.token, body })).status, 400);
+
+  const notif = await req('GET', '/api/orders/admin/notifications?limit=100', { token: adminToken });
+  const types = new Set(notif.json.data.notifications.map((n) => n.type));
+  assert.ok(types.has('NEW_RETURN') && types.has('LOW_RATING') && types.has('PENDING_REFUND'));
+  assert.ok(notif.json.data.action_counts.pending_confirmation >= 1);
+});
+
+test('FIX-25: crossing the low-stock threshold alerts exactly once', async () => {
+  await db.query('UPDATE products SET stock = 7, low_stock_threshold = 5 WHERE id = 19');
+  const count = async () => Number((await db.query("SELECT COUNT(*) AS n FROM admin_notifications WHERE type = 'LOW_STOCK'"))[0][0].n);
+  const before = await count();
+  await placeOrder({ items: [{ product_id: 19, quantity: 2 }] });
+  assert.equal(await count(), before + 1);
+  await placeOrder({ items: [{ product_id: 19, quantity: 1 }] });
+  assert.equal(await count(), before + 1);
+});
+
+test('FIX-25: analytics trend, channel mix and CSV profit columns agree', async () => {
+  const dash = (await req('GET', '/api/admin/analytics/dashboard', { token: adminToken })).json.data;
+  assert.equal(dash.daily_trend.length, 30);
+  assert.equal(dash.daily_trend.at(-1).date, vnDate(0));
+  const mix = dash.channel_mix;
+  assert.ok(mix.single.revenue > 0 && mix.custom_box.revenue > 0);
+  assert.ok(dash.summary.aov > 0);
+
+  const csv = (await req('GET', '/api/admin/analytics/export-csv', { token: adminToken })).text.replace('\uFEFF', '').split('\n');
+  const header = csv[0].split(',');
+  const sum = (name) => csv.slice(1).reduce((s, line) => s + Number(line.slice(1, -1).split('","')[header.indexOf(name)]), 0);
+  assert.equal(sum('Cogs'), dash.summary.estimated_cogs);
+  assert.equal(sum('GrossProfit'), dash.summary.gross_profit);
+});
+
+test('FIX-29: staff can process orders but never sees cost, profit, CRM or refunds; customers never see cost', async () => {
+  await registerWithGmailOtp({ full_name: 'Nhân Viên Kho', email: 'staff@test.vn', password: 'Password123' });
+  assert.equal((await req('PATCH', '/api/admin/crm/staff', { token: fixUser.token, body: { email: 'staff@test.vn', role: 'staff' } })).status, 403);
+  assert.equal((await req('PATCH', '/api/admin/crm/staff', { token: adminToken, body: { email: 'staff@test.vn', role: 'staff' } })).status, 200);
+  assert.equal((await req('PATCH', '/api/admin/crm/staff', { token: adminToken, body: { email: 'admin@giftcraft.vn', role: 'customer' } })).status, 404);
+  const staff = (await req('POST', '/api/auth/login', { body: { email: 'staff@test.vn', password: 'Password123' } })).json.data.token;
+
+  const placed = await placeOrder({ items: [{ product_id: 1, quantity: 1 }], combos: [{ combo_id: 2, quantity: 1 }] });
+  for (const token of [staff, fixUser.token]) {
+    const detail = await req('GET', `/api/orders/${placed.order.id}`, { token });
+    assert.equal(detail.status, 200);
+    assert.equal(detail.text.includes('cost_price'), false);
+  }
+  assert.ok((await req('GET', `/api/orders/${placed.order.id}`, { token: adminToken })).text.includes('cost_price'));
+  assert.equal((await req('GET', '/api/admin/products', { token: staff })).text.includes('cost_price'), false);
+  assert.equal((await req('GET', '/api/admin/inventory-logs', { token: staff })).status, 200);
+  assert.equal((await req('PATCH', `/api/orders/admin/${placed.order.id}/status`, { token: staff, body: { status: 'CONFIRMED' } })).status, 200);
+  for (const path of ['/api/admin/analytics/dashboard', '/api/admin/analytics/export-csv', '/api/admin/crm/customers', '/api/vouchers/admin', '/api/shipping/admin/methods', '/api/returns/admin']) {
+    assert.equal((await req('GET', path, { token: staff })).status, 403, path);
+  }
+  assert.equal((await req('POST', `/api/orders/admin/${placed.order.id}/complete-refund`, { token: staff, body: {} })).status, 403);
+  assert.equal((await req('PUT', '/api/admin/products/1', { token: staff, body: { price: 1 } })).status, 403);
 });
