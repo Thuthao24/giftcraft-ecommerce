@@ -28,7 +28,9 @@ const ALLOWED_TRANSITIONS = {
   REFUNDED: [],
 };
 
-const RESTOCK_STATUSES = new Set(['CANCELLED', 'PAYMENT_FAILED', 'DELIVERY_FAILED']);
+// FIX-05: Only CANCELLED and PAYMENT_FAILED auto-restock immediately.
+// DELIVERY_FAILED sets return_stock_pending = 1 until Admin confirms physical return receipt.
+const RESTOCK_STATUSES = new Set(['CANCELLED', 'PAYMENT_FAILED']);
 // Customer can ONLY self-cancel BEFORE the shop confirms the order!
 const CUSTOMER_CANCELLABLE = new Set(['PENDING_PAYMENT', 'PENDING_CONFIRMATION']);
 const CANCEL_WINDOW_MINUTES = 30;

@@ -17,7 +17,14 @@ export const PAYMENT_STATUS_META = {
   UNPAID: { label: 'Chưa thanh toán', className: 'text-amber-700' },
   PAID: { label: 'Đã thanh toán', className: 'text-emerald-700' },
   FAILED: { label: 'Thất bại', className: 'text-red-600' },
+  PENDING_REFUND: { label: 'Chờ hoàn tiền', className: 'text-red-700' },
   REFUNDED: { label: 'Đã hoàn tiền', className: 'text-teal-700' },
+};
+
+export const REFUND_STATUS_META = {
+  NONE: { label: 'Không phát sinh', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
+  PENDING_REFUND: { label: 'Chờ hoàn tiền VNPay', badge: 'bg-red-50 text-red-700 border-red-300' },
+  REFUNDED: { label: 'Đã hoàn tiền', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
 };
 
 export const ITEM_TYPE_META = {
@@ -56,6 +63,10 @@ export function getOrderStatusMeta(status) {
 
 export function getPaymentStatusMeta(status) {
   return PAYMENT_STATUS_META[status] || { label: status, className: 'text-slate-600' };
+}
+
+export function getRefundStatusMeta(status) {
+  return REFUND_STATUS_META[status] || { label: status || 'Không phát sinh', badge: 'bg-slate-100 text-slate-600 border-slate-200' };
 }
 
 export function getItemTypeMeta(type) {

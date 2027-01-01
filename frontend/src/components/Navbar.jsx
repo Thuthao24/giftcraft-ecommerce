@@ -22,11 +22,22 @@ import {
   ShieldCheck,
   Bell,
   CheckCheck,
+  ExternalLink,
+  Search,
+  Store,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import api, { formatVND } from '../api/client';
-import { ADMIN_NAV_ITEMS, normalizeAdminTab } from '../utils/adminNav';
+import {
+  STORE_VIEW_URL,
+  getAdminNavItems,
+  isShopAccount,
+  isStoreView,
+  notificationTarget,
+  resolveAdminTab,
+  tabBadgeCounts,
+} from '../utils/adminNav';
 import { formatDateTimeVN } from '../utils/labels';
 
 const ADMIN_TAB_ICONS = {
@@ -42,12 +53,53 @@ const ADMIN_TAB_ICONS = {
   returns: RotateCcw,
 };
 
+function TabBadge({ count, className = '' }) {
+  if (!count) return null;
+  return (
+    <span
+      className={`min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold inline-flex items-center justify-center ${className}`}
+    >
+      {count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
+function SearchBox({ className = '', onDone, autoFocus = false }) {
+  const navigate = useNavigate();
+  const [text, setText] = useState('');
+  return (
+    <form
+      role="search"
+      className={`relative ${className}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        const q = text.trim();
+        navigate(q ? `/products?q=${encodeURIComponent(q)}` : '/products');
+        onDone?.();
+      }}
+    >
+      <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+      <input
+        type="search"
+        autoFocus={autoFocus}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        aria-label="Tìm quà tặng"
+        placeholder="Tìm quà tặng..."
+        className="w-full min-h-[40px] pl-9 pr-3 rounded-full border border-slate-200 bg-slate-50 text-base lg:text-sm focus:outline-none focus:border-brand-500 focus:bg-white"
+      />
+    </form>
+  );
+}
+
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { itemCount, hub, setHub } = useCart();
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [actionCounts, setActionCounts] = useState({});
 
   // Admin live new-order notification states
   const [notifOpen, setNotifOpen] = useState(false);
@@ -61,9 +113,13 @@ export default function Navbar() {
   const notifIntervalRef = useRef(null);
   const pollingActiveRef = useRef(false);
 
+  const isShopUser = isShopAccount(user);
   const isAdmin = user?.role === 'admin';
+  const storeView = isShopUser && isStoreView();
+  const navItems = getAdminNavItems(user?.role);
+  const badges = tabBadgeCounts(actionCounts);
   const currentSearchTab = new URLSearchParams(location.search).get('tab');
-  const activeAdminTab = location.pathname === '/admin' ? normalizeAdminTab(currentSearchTab) : '';
+  const activeAdminTab = location.pathname === '/admin' ? resolveAdminTab(currentSearchTab, user?.role) : '';
 
   const hasValidAdminSession = () => {
     try {
@@ -71,7 +127,7 @@ export default function Navbar() {
       const rawUser = localStorage.getItem('giftcraft_user');
       if (!token || !rawUser) return false;
       const parsed = JSON.parse(rawUser);
-      return parsed?.role === 'admin';
+      return isShopAccount(parsed);
     } catch {
       return false;
     }
@@ -94,7 +150,7 @@ export default function Navbar() {
   };
 
   const fetchAdminNotifications = async ({ silentToast = false } = {}) => {
-    if (!pollingActiveRef.current || !isAdmin || !hasValidAdminSession()) return;
+    if (!pollingActiveRef.current || !isShopUser || !hasValidAdminSession()) return;
     if (notifAbortRef.current) {
       notifAbortRef.current.abort();
     }
@@ -109,6 +165,7 @@ export default function Navbar() {
       const unread = Number(data.unread_count || 0);
       setNotifications(list);
       setUnreadCount(unread);
+      setActionCounts(data.action_counts || {});
 
       const newest = list[0];
       if (newest) {
@@ -131,7 +188,7 @@ export default function Navbar() {
   };
 
   useEffect(() => {
-    if (!isAdmin) {
+    if (!isShopUser || storeView) {
       stopAdminPolling();
       setNotifications([]);
       setUnreadCount(0);
@@ -161,7 +218,7 @@ export default function Navbar() {
       window.removeEventListener('giftcraft:auth-logout', onAuthLogout);
       window.removeEventListener('storage', onStorageChange);
     };
-  }, [isAdmin, user?.id]);
+  }, [isShopUser, storeView, user?.id]);
 
   // Close notification dropdown on outside click
   useEffect(() => {
@@ -185,11 +242,7 @@ export default function Navbar() {
         setUnreadCount((c) => Math.max(0, c - 1));
       } catch (_) {}
     }
-    if (notif.order_id) {
-      navigate(`/admin?tab=orders&orderId=${notif.order_id}`);
-    } else {
-      navigate('/admin?tab=orders');
-    }
+    navigate(notificationTarget(notif));
   };
 
   const handleMarkAllRead = async () => {
@@ -209,15 +262,13 @@ export default function Navbar() {
     navigate('/auth');
   };
 
-  const isActive = (path) => location.pathname === path;
-
-  if (isAdmin) {
+  if (isShopUser && !storeView) {
     return (
       <>
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm">
           {/* Top Admin Utility Strip */}
           <div className="bg-slate-900 text-slate-200 text-[11px] sm:text-xs">
-            <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
+            <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 max-lg:py-0 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-semibold truncate">
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span className="truncate">Hệ thống Quản trị GiftCraft</span>
@@ -227,13 +278,13 @@ export default function Navbar() {
                 <div className="relative" ref={notifPanelRef}>
                   <button
                     type="button"
-                    aria-label="Thông báo đơn hàng mới"
+                    aria-label="Thông báo cần xử lý"
                     onClick={() => {
                       const next = !notifOpen;
                       setNotifOpen(next);
                       if (next) fetchAdminNotifications({ silentToast: true });
                     }}
-                    className="relative inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition"
+                    className="relative inline-flex items-center gap-1 px-2 py-0.5 max-lg:min-h-[44px] max-lg:min-w-[44px] justify-center rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition"
                   >
                     <Bell className={`w-3.5 h-3.5 ${unreadCount > 0 ? 'text-amber-400' : 'text-slate-300'}`} />
                     <span className="hidden sm:inline">Thông báo</span>
@@ -249,7 +300,7 @@ export default function Navbar() {
                       <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                         <div className="font-bold text-xs text-slate-900 flex items-center gap-1.5">
                           <Bell className="w-3.5 h-3.5 text-brand-600" />
-                          <span>Thông báo đơn hàng mới</span>
+                          <span>Thông báo</span>
                           {unreadCount > 0 && (
                             <span className="px-1.5 py-0.5 rounded-full bg-rose-100 text-rose-700 text-[10px] font-extrabold">
                               {unreadCount} mới
@@ -270,7 +321,7 @@ export default function Navbar() {
                       <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
                         {notifications.length === 0 ? (
                           <div className="p-6 text-center text-xs text-slate-500">
-                            Chưa có thông báo đơn hàng mới nào.
+                            Chưa có thông báo nào.
                           </div>
                         ) : (
                           notifications.map((n) => (
@@ -290,9 +341,11 @@ export default function Navbar() {
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="font-bold text-xs text-slate-900 truncate">{n.title}</span>
-                                  <span className="text-[11px] font-extrabold text-brand-700 shrink-0">
-                                    {formatVND(n.total_amount)}
-                                  </span>
+                                  {Number(n.total_amount) > 0 && (
+                                    <span className="text-[11px] font-extrabold text-brand-700 shrink-0">
+                                      {formatVND(n.total_amount)}
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</p>
                                 <div className="text-[10px] text-slate-400 mt-1">{formatDateTimeVN(n.created_at)}</div>
@@ -305,9 +358,19 @@ export default function Navbar() {
                   )}
                 </div>
 
+                <a
+                  href={STORE_VIEW_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Xem cửa hàng (mở tab mới)"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 max-lg:min-h-[44px] max-lg:min-w-[44px] justify-center rounded-md bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold transition"
+                >
+                  <Store className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Xem cửa hàng</span>
+                </a>
                 <Link
                   to="/profile"
-                  className="inline-flex items-center gap-1 text-slate-200 hover:text-white font-medium transition"
+                  className="inline-flex items-center gap-1 max-lg:min-h-[44px] text-slate-200 hover:text-white font-medium transition"
                 >
                   <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                   <span className="max-w-[100px] sm:max-w-[180px] truncate">{user.full_name}</span>
@@ -318,7 +381,7 @@ export default function Navbar() {
                   onClick={handleLogout}
                   aria-label="Đăng xuất"
                   title="Đăng xuất"
-                  className="inline-flex items-center gap-1 text-rose-300 hover:text-rose-200 font-semibold transition"
+                  className="inline-flex items-center justify-center gap-1 max-lg:min-h-[44px] max-lg:min-w-[44px] text-rose-300 hover:text-rose-200 font-semibold transition"
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">Đăng xuất</span>
@@ -330,13 +393,13 @@ export default function Navbar() {
           {/* Main Admin Navigation Row (Replaces all storefront links & removes cart) */}
           <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-3">
             <Link
-              to="/admin?tab=dashboard"
+              to={isAdmin ? '/admin?tab=dashboard' : '/admin?tab=orders'}
               className="flex items-center gap-1.5 sm:gap-2 font-bold text-lg text-brand-700 shrink-0"
             >
               <Gift className="w-5 h-5 sm:w-6 sm:h-6 text-brand-600" />
               <span>GiftCraft</span>
               <span className="text-[10px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded-md bg-slate-900 text-white">
-                Admin
+                {isAdmin ? 'Admin' : 'Nhân viên'}
               </span>
             </Link>
 
@@ -344,7 +407,7 @@ export default function Navbar() {
               aria-label="Điều hướng quản trị"
               className="hidden xl:flex items-center gap-1 py-1"
             >
-              {ADMIN_NAV_ITEMS.map((item) => {
+              {navItems.map((item) => {
                 const Icon = ADMIN_TAB_ICONS[item.key] || LayoutDashboard;
                 const active = activeAdminTab === item.key;
                 return (
@@ -359,11 +422,7 @@ export default function Navbar() {
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
                     <span>{item.shortLabel}</span>
-                    {item.key === 'orders' && unreadCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">
-                        {unreadCount > 99 ? '99+' : unreadCount}
-                      </span>
-                    )}
+                    <TabBadge count={badges[item.key]} />
                   </Link>
                 );
               })}
@@ -374,10 +433,10 @@ export default function Navbar() {
               aria-label="Mở menu quản trị"
               aria-expanded={open}
               onClick={() => setOpen((v) => !v)}
-              className="xl:hidden inline-flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200/80 sm:border-slate-200 text-xs font-semibold shrink-0 transition"
+              className="xl:hidden inline-flex items-center justify-center gap-1.5 px-2.5 py-2 min-w-[44px] min-h-[44px] rounded-lg text-slate-700 hover:bg-slate-100 border border-slate-200/80 sm:border-slate-200 text-xs font-semibold shrink-0 transition"
             >
               {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-              <span className="hidden sm:inline">Menu quản trị ({ADMIN_NAV_ITEMS.length})</span>
+              <span className="hidden sm:inline">Menu quản trị ({navItems.length})</span>
             </button>
           </div>
 
@@ -385,7 +444,7 @@ export default function Navbar() {
           {open && (
             <div className="xl:hidden bg-white border-t border-slate-200 px-4 py-3 shadow-lg space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2 text-xs font-semibold">
-                {ADMIN_NAV_ITEMS.map((item) => {
+                {navItems.map((item) => {
                   const Icon = ADMIN_TAB_ICONS[item.key] || LayoutDashboard;
                   const active = activeAdminTab === item.key;
                   return (
@@ -401,6 +460,7 @@ export default function Navbar() {
                     >
                       <Icon className="w-4 h-4 shrink-0" />
                       <span className="truncate">{item.label}</span>
+                      <TabBadge count={badges[item.key]} className="ml-auto" />
                     </Link>
                   );
                 })}
@@ -440,7 +500,7 @@ export default function Navbar() {
                   onClick={() => handleOpenNotification(liveToastOrder)}
                   className="px-3 py-1 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-semibold"
                 >
-                  Xem đơn ngay
+                  Xem ngay
                 </button>
                 <button
                   type="button"
@@ -457,47 +517,25 @@ export default function Navbar() {
         {/* Mobile Admin Fixed Bottom Bar (No storefront links, no Cart) */}
         <nav
           aria-label="Thanh điều hướng nhanh quản trị"
-          className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5 text-[10px] font-semibold text-slate-600 pb-[env(safe-area-inset-bottom)]"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-flow-col auto-cols-fr text-[10px] font-semibold text-slate-600 pb-[env(safe-area-inset-bottom)]"
         >
-          <Link
-            to="/admin?tab=dashboard"
-            onClick={() => setOpen(false)}
-            className={`flex flex-col items-center justify-center py-2 gap-0.5 ${activeAdminTab === 'dashboard' ? 'text-slate-900 font-bold' : ''}`}
-          >
-            <LayoutDashboard className="w-5 h-5" />
-            <span>Tổng quan</span>
-          </Link>
-          <Link
-            to="/admin?tab=orders"
-            onClick={() => setOpen(false)}
-            className={`relative flex flex-col items-center justify-center py-2 gap-0.5 ${activeAdminTab === 'orders' ? 'text-slate-900 font-bold' : ''}`}
-          >
-            <div className="relative">
-              <ClipboardList className="w-5 h-5" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
-                  {unreadCount > 99 ? '99+' : unreadCount}
+          {navItems.filter((item) => !isAdmin || ['dashboard', 'orders', 'products', 'vouchers'].includes(item.key)).map((item) => {
+            const Icon = ADMIN_TAB_ICONS[item.key];
+            return (
+              <Link
+                key={item.key}
+                to={`/admin?tab=${item.key}`}
+                onClick={() => setOpen(false)}
+                className={`relative flex flex-col items-center justify-center py-2 gap-0.5 ${activeAdminTab === item.key ? 'text-slate-900 font-bold' : ''}`}
+              >
+                <span className="relative">
+                  <Icon className="w-5 h-5" />
+                  <TabBadge count={badges[item.key]} className="absolute -top-1.5 left-3" />
                 </span>
-              )}
-            </div>
-            <span>Đơn hàng</span>
-          </Link>
-          <Link
-            to="/admin?tab=products"
-            onClick={() => setOpen(false)}
-            className={`flex flex-col items-center justify-center py-2 gap-0.5 ${activeAdminTab === 'products' ? 'text-slate-900 font-bold' : ''}`}
-          >
-            <Package className="w-5 h-5" />
-            <span>Sản phẩm</span>
-          </Link>
-          <Link
-            to="/admin?tab=vouchers"
-            onClick={() => setOpen(false)}
-            className={`flex flex-col items-center justify-center py-2 gap-0.5 ${activeAdminTab === 'vouchers' ? 'text-slate-900 font-bold' : ''}`}
-          >
-            <Ticket className="w-5 h-5" />
-            <span>Khuyến mãi</span>
-          </Link>
+                <span>{item.shortLabel}</span>
+              </Link>
+            );
+          })}
           <button
             type="button"
             onClick={() => setOpen((v) => !v)}
@@ -519,8 +557,8 @@ export default function Navbar() {
           <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
             <div className="truncate font-semibold">
               {hub === 'Ho Chi Minh'
-                ? '🚀 Giao 2–4h TP.HCM · Freeship 500k'
-                : '📦 Giao chống sốc toàn quốc · Freeship 500k'}
+                ? 'Giao hỏa tốc 2–4h TP.HCM · Freeship tiêu chuẩn từ 500k'
+                : 'Giao chống sốc toàn quốc · Freeship tiêu chuẩn từ 500k'}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <MapPin className="w-3.5 h-3.5 text-rose-200 hidden sm:block" />
@@ -529,7 +567,7 @@ export default function Navbar() {
                 aria-label="Khu vực giao hàng"
                 value={hub}
                 onChange={(e) => setHub(e.target.value)}
-                className="bg-brand-900/70 text-white border border-rose-400/40 rounded-md px-1.5 sm:px-2 py-0.5 text-[11px] sm:text-xs font-semibold focus:outline-none"
+                className="bg-brand-900/70 text-white border border-rose-400/40 rounded-md px-1.5 sm:px-2 py-0.5 max-lg:min-h-[44px] max-lg:-my-1 text-[11px] sm:text-xs font-semibold focus:outline-none"
               >
                 <option value="Ho Chi Minh">TP.HCM</option>
                 <option value="Ha Noi">Hà Nội</option>
@@ -540,53 +578,76 @@ export default function Navbar() {
         </div>
 
         <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
-          <Link to="/" className="flex items-center gap-1.5 sm:gap-2 font-bold text-lg sm:text-xl text-brand-700 shrink-0">
+          <Link to="/" className="min-h-[44px] flex items-center gap-1.5 sm:gap-2 font-bold text-lg sm:text-xl text-brand-700 shrink-0">
             <Gift className="w-5 h-5 sm:w-6 sm:h-6 text-brand-600" />
             <span>GiftCraft</span>
           </Link>
 
-          <nav className="hidden lg:flex items-center gap-4 xl:gap-5 text-sm font-medium text-slate-700">
+          <SearchBox className="hidden lg:block flex-1 min-w-[120px] max-w-[240px]" />
+
+          <nav aria-label="Điều hướng cửa hàng" className="hidden lg:flex items-center gap-3 xl:gap-5 text-[13px] xl:text-sm font-medium text-slate-700">
             <Link to="/combos" className="flex items-center gap-1 hover:text-brand-600 transition font-semibold whitespace-nowrap">
-              <Package className="w-4 h-4 text-brand-500 shrink-0" /> Hộp Quà Có Sẵn
+              <Package className="hidden xl:block w-4 h-4 text-brand-500 shrink-0" /> Hộp Quà Có Sẵn
             </Link>
             <Link to="/builder" className="flex items-center gap-1 text-brand-600 font-semibold hover:text-brand-700 whitespace-nowrap">
-              <Gift className="w-4 h-4 shrink-0" /> Tự Thiết Kế Hộp
+              <Gift className="hidden xl:block w-4 h-4 shrink-0" /> Tự Thiết Kế Hộp
             </Link>
             <Link to="/products" className="hover:text-brand-600 transition whitespace-nowrap">Quà Tặng Lẻ</Link>
             <Link to="/recommend" className="flex items-center gap-1 hover:text-brand-600 transition whitespace-nowrap">
-              <Sparkles className="w-4 h-4 text-amber-500 shrink-0" /> Gợi ý Quà
+              <Sparkles className="hidden xl:block w-4 h-4 text-amber-500 shrink-0" /> Gợi ý Quà
             </Link>
-            {user && <Link to="/orders" className="hover:text-brand-600 transition whitespace-nowrap">Đơn hàng</Link>}
+            {user && !storeView && <Link to="/orders" className="hover:text-brand-600 transition whitespace-nowrap">Đơn hàng</Link>}
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-            <Link to="/cart" aria-label="Giỏ hàng" className="relative p-2 rounded-full hover:bg-rose-50 text-slate-700">
+            <button
+              type="button"
+              aria-label="Tìm kiếm"
+              aria-expanded={searchOpen}
+              onClick={() => {
+                setSearchOpen((v) => !v);
+                setOpen(false);
+              }}
+              className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full hover:bg-rose-50 text-slate-700"
+            >
+              <Search className="w-5 h-5" />
+            </button>
+            {!storeView && (
+            <Link to="/cart" aria-label={`Giỏ hàng (${itemCount} món)`} className="relative min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-full hover:bg-rose-50 text-slate-700">
               <ShoppingBag className="w-5 h-5" />
               {itemCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 bg-brand-600 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
+                <span className="absolute top-0.5 right-0.5 bg-brand-600 text-white text-[10px] font-bold min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center">
                   {itemCount}
                 </span>
               )}
             </Link>
+            )}
 
-            {user ? (
+            {storeView ? (
+              <Link
+                to="/admin"
+                className="inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-full bg-slate-900 text-white text-xs font-semibold whitespace-nowrap"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" /> Trang quản trị
+              </Link>
+            ) : user ? (
               <div className="hidden sm:flex items-center gap-2">
-                <Link to="/profile" className="flex items-center gap-1.5 text-sm font-medium text-slate-700 hover:text-brand-600">
+                <Link to="/profile" aria-label="Tài khoản" className="flex items-center gap-1.5 min-h-[40px] text-sm font-medium text-slate-700 hover:text-brand-600">
                   <User className="w-4 h-4 shrink-0" />
-                  <span className="max-w-[120px] xl:max-w-[150px] truncate">{user.full_name}</span>
+                  <span className="hidden md:inline max-w-[90px] xl:max-w-[140px] truncate">{user.full_name}</span>
                 </Link>
                 <button
                   type="button"
                   onClick={handleLogout}
                   aria-label="Đăng xuất"
                   title="Đăng xuất"
-                  className="p-1.5 rounded-lg text-slate-500 hover:text-brand-600 hover:bg-rose-50 shrink-0"
+                  className="p-1.5 max-lg:min-w-[44px] max-lg:min-h-[44px] inline-flex items-center justify-center rounded-lg text-slate-500 hover:text-brand-600 hover:bg-rose-50 shrink-0"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
               </div>
             ) : (
-              <Link to="/auth" className="inline-flex px-3 sm:px-4 py-1.5 rounded-full bg-brand-600 text-white text-xs sm:text-sm font-medium hover:bg-brand-700 transition whitespace-nowrap">
+              <Link to="/auth" className="inline-flex items-center min-h-[44px] lg:min-h-0 px-3 sm:px-4 py-1.5 rounded-full bg-brand-600 text-white text-xs sm:text-sm font-medium hover:bg-brand-700 transition whitespace-nowrap">
                 Đăng nhập
               </Link>
             )}
@@ -595,13 +656,20 @@ export default function Navbar() {
               type="button"
               aria-label="Mở menu điều hướng"
               aria-expanded={open}
-              onClick={() => setOpen(!open)}
-              className="lg:hidden p-2 rounded-lg text-slate-700 hover:bg-rose-50"
+              onClick={() => {
+                setOpen(!open);
+                setSearchOpen(false);
+              }}
+              className="lg:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-lg text-slate-700 hover:bg-rose-50"
             >
               {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
         </div>
+
+        {searchOpen && (
+          <SearchBox className="lg:hidden mx-3 mb-3" autoFocus onDone={() => setSearchOpen(false)} />
+        )}
 
         {/* Mobile & Tablet Slide-Down Menu (Customer Storefront) */}
         {open && (
@@ -618,7 +686,7 @@ export default function Navbar() {
             <Link to="/recommend" onClick={() => setOpen(false)} className="flex items-center gap-2.5 py-3 border-b border-slate-100">
               <Sparkles className="w-4 h-4 text-amber-500" /> Gợi ý Quà Tặng theo ngân sách
             </Link>
-            {user && (
+            {user && !storeView && (
               <>
                 <Link to="/orders" onClick={() => setOpen(false)} className="block py-2.5 border-b border-slate-100">Đơn hàng của tôi</Link>
                 <Link to="/profile" onClick={() => setOpen(false)} className="block py-2.5 border-b border-slate-100">Hồ sơ ({user.full_name})</Link>
@@ -638,34 +706,30 @@ export default function Navbar() {
       </header>
 
       {/* Mobile App-like Fixed Bottom Navigation Bar (Customer Storefront) */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5 text-[10px] font-semibold text-slate-600 pb-[env(safe-area-inset-bottom)]">
-        <Link to="/" className={`flex flex-col items-center justify-center py-2 gap-0.5 ${isActive('/') ? 'text-brand-600' : ''}`}>
-          <Home className="w-5 h-5" />
-          <span>Trang chủ</span>
-        </Link>
-        <Link to="/combos" className={`flex flex-col items-center justify-center py-2 gap-0.5 ${isActive('/combos') ? 'text-brand-600' : ''}`}>
-          <Package className="w-5 h-5" />
-          <span>Combo</span>
-        </Link>
-        <Link to="/builder" className={`flex flex-col items-center justify-center py-2 gap-0.5 ${isActive('/builder') ? 'text-brand-600' : ''}`}>
-          <Gift className="w-5 h-5" />
-          <span>Thiết kế</span>
-        </Link>
-        <Link to="/products" className={`flex flex-col items-center justify-center py-2 gap-0.5 ${isActive('/products') ? 'text-brand-600' : ''}`}>
-          <Grid className="w-5 h-5" />
-          <span>Sản phẩm</span>
-        </Link>
-        <Link to="/cart" className={`relative flex flex-col items-center justify-center py-2 gap-0.5 ${isActive('/cart') ? 'text-brand-600' : ''}`}>
-          <div className="relative">
-            <ShoppingBag className="w-5 h-5" />
-            {itemCount > 0 && (
-              <span className="absolute -top-1.5 -right-2 bg-brand-600 text-white text-[9px] font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
-                {itemCount}
-              </span>
-            )}
-          </div>
-          <span>Giỏ hàng</span>
-        </Link>
+      <nav
+        aria-label="Điều hướng nhanh"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-5 text-[10px] font-semibold text-slate-600 pb-[env(safe-area-inset-bottom)]"
+      >
+        {[
+          { to: '/', label: 'Trang chủ', Icon: Home, match: ['/'] },
+          { to: '/products', label: 'Cửa hàng', Icon: Grid, match: ['/products', '/combos'] },
+          { to: '/builder', label: 'Thiết kế', Icon: Gift, match: ['/builder'] },
+          { to: '/recommend', label: 'Gợi ý', Icon: Sparkles, match: ['/recommend'] },
+          { to: user ? '/profile' : '/auth', label: 'Tài khoản', Icon: User, match: ['/profile', '/auth', '/orders'] },
+        ].map(({ to, label, Icon, match }) => {
+          const active = match.some((m) => (m === '/' ? location.pathname === '/' : location.pathname.startsWith(m)));
+          return (
+            <Link
+              key={label}
+              to={to}
+              aria-current={active ? 'page' : undefined}
+              className={`flex flex-col items-center justify-center min-h-[56px] gap-0.5 ${active ? 'text-brand-600' : ''}`}
+            >
+              <Icon className="w-5 h-5" aria-hidden="true" />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
       </nav>
     </>
   );
