@@ -48,7 +48,8 @@ function sanitizePlainText(value, { rejectHtml = false, fieldLabel = 'Dữ liệ
  */
 function escapeCsvCell(value) {
   let str = String(value ?? '');
-  if (/^[\t\r ]*[=+\-@]|^[\t\r]/.test(str)) {
+  const isPlainNumber = /^-?\d+(?:\.\d+)?$/.test(str); // negative profit must stay a number in Excel
+  if (!isPlainNumber && /^[\t\r ]*[=+\-@]|^[\t\r]/.test(str)) {
     str = `'${str}`;
   }
   return `"${str.replace(/"/g, '""')}"`;
@@ -102,7 +103,25 @@ function validateSafeUrl(value, fieldLabel = 'Đường dẫn') {
   return raw;
 }
 
+/** UTC SQL bounds for a calendar day typed by a user in Vietnam (UTC+7). Returns null when the input is not YYYY-MM-DD. */
+function vnDayToSqlUtc(value, endOfDay = false) {
+  const day = String(value || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return null;
+  const ms = Date.parse(`${day}T${endOfDay ? '23:59:59' : '00:00:00'}+07:00`);
+  return Number.isFinite(ms) ? new Date(ms).toISOString().replace('T', ' ').slice(0, 19) : null;
+}
+
+/** DB timestamps are UTC; MySQL returns Date objects while SQLite returns 'YYYY-MM-DD HH:MM:SS' strings. */
+function dbTimeToMs(ts) {
+  if (!ts) return NaN;
+  if (ts instanceof Date) return ts.getTime();
+  const str = String(ts).trim();
+  return Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(str) ? `${str.replace(' ', 'T')}Z` : str);
+}
+
 module.exports = {
+  vnDayToSqlUtc,
+  dbTimeToMs,
   containsHtmlMarkup,
   sanitizePlainText,
   escapeCsvCell,

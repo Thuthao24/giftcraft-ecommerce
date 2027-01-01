@@ -6,10 +6,12 @@ const db = require('../../config/db');
 const env = require('../../config/env');
 const { requireAuth, requireRole } = require('../../middlewares/auth.middleware');
 const { AppError } = require('../../middlewares/error.middleware');
-const { sanitizePlainText } = require('../../utils/sanitize');
+const { sanitizePlainText, parsePositiveInt } = require('../../utils/sanitize');
+const { buildLoyaltyStats } = require('../../utils/loyalty');
 const {
   isSmtpConfigured,
   sendRegistrationOtpEmail,
+  sendPasswordResetOtpEmail,
   verifySmtpConnection,
   sendTestDiagnosticEmail,
 } = require('../../utils/mailer');
@@ -47,15 +49,16 @@ function generateOtpCode() {
   return String(crypto.randomInt(100000, 1000000));
 }
 
-function hashOtp(email, otpCode) {
+function hashOtp(email, otpCode, purpose = 'REGISTER') {
+  const prefix = purpose === 'REGISTER' ? 'register' : String(purpose).toLowerCase();
   return crypto
     .createHash('sha256')
-    .update(`register:${String(email).toLowerCase()}:${String(otpCode)}:${env.jwtSecret}`)
+    .update(`${prefix}:${String(email).toLowerCase()}:${String(otpCode)}:${env.jwtSecret}`)
     .digest('hex');
 }
 
-function verifyOtpHash(email, otpCode, storedHash) {
-  const expected = hashOtp(email, otpCode);
+function verifyOtpHash(email, otpCode, storedHash, purpose = 'REGISTER') {
+  const expected = hashOtp(email, otpCode, purpose);
   const actual = String(storedHash || '');
   if (expected.length !== actual.length) return false;
   return crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(actual, 'hex'));
@@ -517,14 +520,123 @@ router.post('/logout', requireAuth, async (req, res, next) => {
 });
 
 // Get current profile
-router.get('/me', requireAuth, (req, res) => {
-  res.json({
-    success: true,
-    data: {
-      ...req.user,
-      email_verified: Boolean(req.user.email_verified),
-    },
-  });
+router.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    let loyaltyStats = null;
+    if (req.user.role === 'customer') {
+      const [rows] = await db.query(
+        `SELECT COUNT(*) AS completed_orders, COALESCE(SUM(total_amount), 0) AS total_spent
+         FROM orders WHERE user_id = ? AND status = 'COMPLETED' AND is_simulated = 0`,
+        [req.user.id]
+      );
+      loyaltyStats = buildLoyaltyStats(Number(rows[0].total_spent), Number(rows[0].completed_orders));
+    }
+    res.json({
+      success: true,
+      data: {
+        ...req.user,
+        email_verified: Boolean(req.user.email_verified),
+        loyalty_stats: loyaltyStats,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// FIX-21: Address book (max 3 per customer, exactly one default while the book is not empty)
+const MAX_ADDRESSES = 3;
+
+function parseAddressBody(body) {
+  const clean = (key, max, label, min) => {
+    const value = sanitizePlainText(body[key] || '', { rejectHtml: true, fieldLabel: label, maxLength: max });
+    if (value.length < min) throw new AppError(400, `${label} chưa hợp lệ.`);
+    return value;
+  };
+  return {
+    label: sanitizePlainText(body.label || 'Nhà riêng', { maxLength: 60 }) || 'Nhà riêng',
+    recipient_name: clean('recipient_name', 120, 'Tên người nhận', 2),
+    recipient_phone: normalizeAndValidatePhone(body.recipient_phone, { required: true }),
+    province: clean('province', 100, 'Tỉnh / Thành phố', 2),
+    district: clean('district', 100, 'Quận / Huyện', 2),
+    street: clean('street', 200, 'Địa chỉ nhà', 4),
+  };
+}
+
+async function listAddresses(userId, exec = db) {
+  const [rows] = await exec.query('SELECT * FROM user_addresses WHERE user_id = ? ORDER BY is_default DESC, id ASC', [userId]);
+  return rows;
+}
+
+router.get('/addresses', requireAuth, async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await listAddresses(req.user.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post('/addresses', requireAuth, async (req, res, next) => {
+  try {
+    const a = parseAddressBody(req.body);
+    const data = await db.withTransaction(async (tx) => {
+      await tx.query('SELECT id FROM users WHERE id = ? FOR UPDATE', [req.user.id]);
+      const current = await listAddresses(req.user.id, tx);
+      if (current.length >= MAX_ADDRESSES) {
+        throw new AppError(400, `Sổ địa chỉ lưu tối đa ${MAX_ADDRESSES} địa chỉ. Vui lòng xóa bớt hoặc sửa địa chỉ cũ.`);
+      }
+      const isDefault = !current.length || Boolean(req.body.is_default);
+      if (isDefault) await tx.query('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?', [req.user.id]);
+      await tx.query(
+        `INSERT INTO user_addresses (user_id, label, recipient_name, recipient_phone, province, district, street, is_default)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [req.user.id, a.label, a.recipient_name, a.recipient_phone, a.province, a.district, a.street, isDefault ? 1 : 0]
+      );
+      return listAddresses(req.user.id, tx);
+    });
+    res.status(201).json({ success: true, message: 'Đã lưu địa chỉ.', data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.put('/addresses/:id', requireAuth, async (req, res, next) => {
+  try {
+    const id = parsePositiveInt(req.params.id, 'ID địa chỉ');
+    const data = await db.withTransaction(async (tx) => {
+      const [rows] = await tx.query('SELECT * FROM user_addresses WHERE id = ? AND user_id = ? FOR UPDATE', [id, req.user.id]);
+      if (!rows.length) throw new AppError(404, 'Không tìm thấy địa chỉ.');
+      const a = parseAddressBody({ ...rows[0], ...req.body });
+      if (req.body.is_default) await tx.query('UPDATE user_addresses SET is_default = 0 WHERE user_id = ?', [req.user.id]);
+      await tx.query(
+        `UPDATE user_addresses SET label = ?, recipient_name = ?, recipient_phone = ?, province = ?, district = ?, street = ?, is_default = ?
+         WHERE id = ?`,
+        [a.label, a.recipient_name, a.recipient_phone, a.province, a.district, a.street, req.body.is_default ? 1 : Number(rows[0].is_default), id]
+      );
+      return listAddresses(req.user.id, tx);
+    });
+    res.json({ success: true, message: 'Đã cập nhật địa chỉ.', data });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/addresses/:id', requireAuth, async (req, res, next) => {
+  try {
+    const id = parsePositiveInt(req.params.id, 'ID địa chỉ');
+    const data = await db.withTransaction(async (tx) => {
+      const [del] = await tx.query('DELETE FROM user_addresses WHERE id = ? AND user_id = ?', [id, req.user.id]);
+      if (!del.affectedRows) throw new AppError(404, 'Không tìm thấy địa chỉ.');
+      const rest = await listAddresses(req.user.id, tx);
+      if (rest.length && !rest.some((r) => Number(r.is_default))) {
+        await tx.query('UPDATE user_addresses SET is_default = 1 WHERE id = ?', [rest[0].id]);
+      }
+      return listAddresses(req.user.id, tx);
+    });
+    res.json({ success: true, message: 'Đã xóa địa chỉ.', data });
+  } catch (err) {
+    next(err);
+  }
 });
 
 // Update profile
@@ -585,6 +697,209 @@ router.put('/password', requireAuth, async (req, res, next) => {
     await db.query('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [hash, nextVersion, req.user.id]);
     const freshToken = signToken({ id: req.user.id, role: req.user.role, token_version: nextVersion });
     res.json({ success: true, message: 'Đổi mật khẩu thành công. Các phiên đăng nhập cũ đã được thu hồi.', data: { token: freshToken } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// FIX-12: Forgot Password Step 1 — Request 6-digit Gmail OTP (purpose = 'RESET_PASSWORD')
+router.post('/forgot-password/request-otp', async (req, res, next) => {
+  try {
+    const email = normalizeEmail(req.body.email);
+    if (!isValidEmail(email)) {
+      throw new AppError(400, 'Địa chỉ email không hợp lệ.');
+    }
+
+    const [users] = await db.query(
+      'SELECT id, full_name, email, is_locked FROM users WHERE email = ?',
+      [email]
+    );
+    if (!users.length) {
+      throw new AppError(404, 'Không tìm thấy tài khoản nào được đăng ký với địa chỉ email này.');
+    }
+    const user = users[0];
+    if (user.is_locked) {
+      throw new AppError(403, 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.');
+    }
+
+    // Enforce 60-second resend cooldown per email for password reset
+    const [recent] = await db.query(
+      `SELECT id, last_sent_at FROM email_verifications
+       WHERE email = ? AND purpose = 'RESET_PASSWORD' AND consumed_at IS NULL
+       ORDER BY id DESC LIMIT 1`,
+      [email]
+    );
+    const nowMs = Date.now();
+    if (recent.length) {
+      const elapsedSec = Math.floor((nowMs - parseUtcMs(recent[0].last_sent_at)) / 1000);
+      if (elapsedSec < OTP_RESEND_COOLDOWN_SECONDS) {
+        const waitSec = OTP_RESEND_COOLDOWN_SECONDS - Math.max(0, elapsedSec);
+        throw new AppError(429, `Vui lòng đợi ${waitSec} giây trước khi yêu cầu gửi lại mã đặt lại mật khẩu.`);
+      }
+    }
+
+    const otpCode = generateOtpCode();
+    const otpHash = hashOtp(email, otpCode, 'RESET_PASSWORD');
+    const nowSql = toSqlUtc(nowMs);
+    const expiresSql = toSqlUtc(nowMs + OTP_EXPIRES_SECONDS * 1000);
+
+    // Send email first so failed SMTP never invalidates prior records or triggers bogus cooldown
+    const mailResult = await sendPasswordResetOtpEmail({
+      to: email,
+      fullName: user.full_name,
+      otpCode,
+      expiresMinutes: OTP_EXPIRES_MINUTES,
+    });
+
+    await db.withTransaction(async (tx) => {
+      await tx.query(
+        `UPDATE email_verifications SET consumed_at = ?
+         WHERE email = ? AND purpose = 'RESET_PASSWORD' AND consumed_at IS NULL`,
+        [nowSql, email]
+      );
+      await tx.query(
+        `INSERT INTO email_verifications (
+           email, purpose, otp_hash, full_name, password_hash, phone, default_address,
+           attempts, max_attempts, expires_at, last_sent_at
+         ) VALUES (?, 'RESET_PASSWORD', ?, ?, '', '', '', 0, ?, ?, ?)`,
+        [email, otpHash, user.full_name || 'Khách hàng', OTP_MAX_ATTEMPTS, expiresSql, nowSql]
+      );
+    });
+
+    const msg =
+      mailResult.mode === 'gmail_smtp'
+        ? `Đã gửi mã đặt lại mật khẩu 6 chữ số tới ${email}. Vui lòng kiểm tra hộp thư Gmail (kể cả mục Thư rác/Quảng cáo).`
+        : `Đã tạo mã đặt lại mật khẩu 6 chữ số cho ${email}. Do máy chủ chưa cấu hình Gmail SMTP trong backend/.env, mã đang hiển thị tại cửa sổ terminal Backend.`;
+
+    res.status(200).json({
+      success: true,
+      message: msg,
+      data: {
+        email,
+        expires_in_seconds: OTP_EXPIRES_SECONDS,
+        resend_cooldown_seconds: OTP_RESEND_COOLDOWN_SECONDS,
+        delivery_mode: mailResult.mode,
+        smtp_configured: isSmtpConfigured(),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// FIX-12: Forgot Password Step 2 — Verify 6-digit OTP, reset password, increment token_version & clear lockout
+router.post('/forgot-password/reset', async (req, res, next) => {
+  try {
+    const normalizedEmail = normalizeEmail(req.body.email);
+    const cleanOtp = String(req.body.otp_code || '').replace(/\s+/g, '');
+    const newPassword = String(req.body.new_password || '');
+
+    if (!isValidEmail(normalizedEmail)) {
+      throw new AppError(400, 'Địa chỉ email không hợp lệ.');
+    }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      throw new AppError(400, 'Mã xác thực phải gồm đúng 6 chữ số.');
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      throw new AppError(400, 'Mật khẩu mới phải có từ 6 đến 128 ký tự.');
+    }
+
+    const outcome = await db.withTransaction(async (tx) => {
+      const [pendingRows] = await tx.query(
+        `SELECT * FROM email_verifications
+         WHERE email = ? AND purpose = 'RESET_PASSWORD' AND consumed_at IS NULL
+         ORDER BY id DESC LIMIT 1 FOR UPDATE`,
+        [normalizedEmail]
+      );
+
+      if (!pendingRows.length) {
+        return {
+          ok: false,
+          status: 400,
+          message: 'Không tìm thấy mã đặt lại mật khẩu hợp lệ hoặc mã đã được sử dụng. Vui lòng yêu cầu gửi mã mới.',
+        };
+      }
+
+      const record = pendingRows[0];
+      const nowMs = Date.now();
+      const maxAttempts = Number(record.max_attempts || OTP_MAX_ATTEMPTS);
+
+      if (parseUtcMs(record.expires_at) <= nowMs) {
+        return {
+          ok: false,
+          status: 400,
+          message: 'Mã xác thực đã hết hạn (quá 10 phút). Vui lòng yêu cầu gửi mã mới.',
+        };
+      }
+
+      if (Number(record.attempts || 0) >= maxAttempts) {
+        return {
+          ok: false,
+          status: 429,
+          message: `Bạn đã nhập sai mã quá ${maxAttempts} lần. Mã hiện tại đã bị khóa, vui lòng yêu cầu gửi lại mã mới.`,
+        };
+      }
+
+      const matched = verifyOtpHash(normalizedEmail, cleanOtp, record.otp_hash, 'RESET_PASSWORD');
+      if (!matched) {
+        const nextAttempts = Number(record.attempts || 0) + 1;
+        await tx.query('UPDATE email_verifications SET attempts = ? WHERE id = ?', [nextAttempts, record.id]);
+        const remaining = Math.max(0, maxAttempts - nextAttempts);
+        if (remaining === 0) {
+          return {
+            ok: false,
+            status: 429,
+            message: `Bạn đã nhập sai mã quá ${maxAttempts} lần. Mã hiện tại đã bị khóa, vui lòng yêu cầu gửi lại mã mới.`,
+          };
+        }
+        return {
+          ok: false,
+          status: 400,
+          message: `Mã xác thực không chính xác (còn ${remaining} lần thử).`,
+        };
+      }
+
+      const [userRows] = await tx.query(
+        'SELECT id, is_locked, token_version FROM users WHERE email = ? FOR UPDATE',
+        [normalizedEmail]
+      );
+      const nowSql = toSqlUtc(nowMs);
+      if (!userRows.length) {
+        await tx.query(
+          `UPDATE email_verifications SET consumed_at = ?
+           WHERE email = ? AND purpose = 'RESET_PASSWORD' AND consumed_at IS NULL`,
+          [nowSql, normalizedEmail]
+        );
+        return { ok: false, status: 404, message: 'Tài khoản không tồn tại.' };
+      }
+      if (userRows[0].is_locked) {
+        return { ok: false, status: 403, message: 'Tài khoản đã bị khóa. Vui lòng liên hệ quản trị viên.' };
+      }
+
+      const passwordHash = await bcrypt.hash(newPassword, 10);
+      await tx.query(
+        `UPDATE users
+         SET password_hash = ?, token_version = token_version + 1, failed_login_attempts = 0, locked_until = NULL
+         WHERE id = ?`,
+        [passwordHash, userRows[0].id]
+      );
+      await tx.query(
+        `UPDATE email_verifications SET consumed_at = ?
+         WHERE email = ? AND purpose = 'RESET_PASSWORD' AND consumed_at IS NULL`,
+        [nowSql, normalizedEmail]
+      );
+
+      return { ok: true };
+    });
+
+    if (!outcome.ok) {
+      throw new AppError(outcome.status, outcome.message);
+    }
+
+    res.json({
+      success: true,
+      message: 'Đặt lại mật khẩu thành công. Các phiên đăng nhập cũ đã được thu hồi, vui lòng đăng nhập lại.',
+    });
   } catch (err) {
     next(err);
   }

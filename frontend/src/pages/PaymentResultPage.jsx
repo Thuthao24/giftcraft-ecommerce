@@ -1,12 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
-import { CheckCircle2, XCircle, AlertTriangle, Loader2 } from 'lucide-react';
-import api, { formatVND } from '../api/client';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import {
+  XCircle,
+  AlertTriangle,
+  Loader2,
+  CreditCard,
+  Truck,
+  RotateCcw,
+} from 'lucide-react';
+import api from '../api/client';
+import { useReorder } from '../hooks/useReorder';
+import { minutesLeft, PAYMENT_WINDOW_MINUTES } from '../utils/delivery';
 
 export default function PaymentResultPage() {
   const location = useLocation();
+  const navigate = useNavigate();
+  const reorder = useReorder();
+
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
+  const [actionLoading, setActionLoading] = useState('');
+  const [actionErr, setActionErr] = useState('');
 
   useEffect(() => {
     if (!location.search) {
@@ -27,54 +41,172 @@ export default function PaymentResultPage() {
     };
   }, [location.search]);
 
+  const order = result?.order || null;
+  const isFailureState = Boolean(
+    result && (result.late_payment_needs_refund || result.payment_status !== 'SUCCESS')
+  );
+  const remainingPayMins = order ? minutesLeft(order.created_at, PAYMENT_WINDOW_MINUTES) : 0;
+  const canRetryPending = Boolean(
+    order && order.status === 'PENDING_PAYMENT' && remainingPayMins > 0
+  );
+  const canSwitchToCod = Boolean(canRetryPending && !Number(order?.hide_price));
+  const canReorder = Boolean(
+    order &&
+      (isFailureState ||
+        ['PENDING_PAYMENT', 'PAYMENT_FAILED', 'CANCELLED'].includes(order.status))
+  );
+
+  const handleRetryVnpay = async () => {
+    if (!order || actionLoading) return;
+    setActionErr('');
+    setActionLoading('retry');
+    try {
+      const res = await api.post(`/orders/${order.id}/retry-payment`);
+      const url = res.data?.data?.payment_url;
+      if (url) {
+        window.location.href = url;
+        return;
+      }
+      setActionErr('Không nhận được đường dẫn thanh toán VNPay.');
+    } catch (e) {
+      setActionErr(e.response?.data?.message || 'Không thể thanh toán lại VNPay cho đơn này.');
+    } finally {
+      setActionLoading('');
+    }
+  };
+
+  const handleSwitchToCod = async () => {
+    if (!order || actionLoading) return;
+    setActionErr('');
+    setActionLoading('cod');
+    try {
+      await api.post(`/orders/${order.id}/switch-to-cod`);
+      navigate(`/order-success/${order.id}`, { replace: true });
+    } catch (e) {
+      setActionErr(e.response?.data?.message || 'Không thể chuyển đơn sang thanh toán COD.');
+      setActionLoading('');
+    }
+  };
+
+  const handleReorder = async () => {
+    if (!order || actionLoading) return;
+    setActionErr('');
+    setActionLoading('reorder');
+    try {
+      await reorder(order.id);
+    } catch (e) {
+      setActionErr(e.message);
+      setActionLoading('');
+    }
+  };
+
+  if (result && order && !isFailureState) return <Navigate to={`/order-success/${order.id}`} replace />;
+
   return (
-    <div className="max-w-xl mx-auto px-4 py-16">
-      <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center shadow-sm">
+    <div className="w-full max-w-xl mx-auto px-4 py-12 sm:py-16">
+      <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 text-center shadow-sm">
         {error ? (
           <>
-            <XCircle className="w-14 h-14 text-red-500 mx-auto" />
+            <XCircle className="w-14 h-14 text-red-500 mx-auto" aria-hidden="true" />
             <h1 className="text-xl font-bold text-slate-900 mt-4">Lỗi xác thực thanh toán</h1>
             <p className="text-sm text-slate-600 mt-2">{error}</p>
           </>
         ) : !result ? (
           <div className="py-4 space-y-3">
-            <Loader2 className="w-10 h-10 text-brand-600 animate-spin mx-auto" />
-            <p className="text-slate-600 text-sm font-medium">Đang xác thực chữ ký HMAC-SHA512 từ VNPay Sandbox...</p>
+            <Loader2 className="w-10 h-10 text-brand-600 animate-spin mx-auto" aria-hidden="true" />
+            <p className="text-slate-600 text-sm font-medium">Đang xác thực kết quả thanh toán VNPay...</p>
           </div>
         ) : result.late_payment_needs_refund ? (
           <>
-            <AlertTriangle className="w-14 h-14 text-amber-500 mx-auto" />
+            <AlertTriangle className="w-14 h-14 text-amber-500 mx-auto" aria-hidden="true" />
             <h1 className="text-xl font-bold text-slate-900 mt-4">Đơn hàng đã hủy trước khi hoàn tất thanh toán</h1>
             <p className="text-sm text-slate-600 mt-2">
-              Đơn hàng <strong>{result.order.order_code}</strong> đã đóng trước khi nhận phản hồi VNPay. Hệ thống đã ghi nhận đối soát hoàn tiền tự động.
-            </p>
-          </>
-        ) : result.payment_status === 'SUCCESS' ? (
-          <>
-            <CheckCircle2 className="w-14 h-14 text-emerald-500 mx-auto" />
-            <h1 className="text-xl font-bold text-slate-900 mt-4">Thanh toán VNPay thành công!</h1>
-            <p className="text-sm text-slate-600 mt-2">
-              Mã đơn: <strong>{result.order.order_code}</strong> · Tổng thanh toán:{' '}
-              <strong className="text-emerald-700">{formatVND(result.order.total_amount)}</strong>
-            </p>
-            <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-2.5 mt-4 inline-block">
-              Đơn hàng đã tự động chuyển sang trạng thái <strong>Đã xác nhận</strong> &amp; <strong>Đã thanh toán</strong>.
+              Đơn hàng <strong>{order.order_code}</strong> đã đóng trước khi nhận phản hồi VNPay. GiftCraft đã ghi nhận trạng thái <strong>Chờ hoàn tiền</strong> và sẽ đối soát hoàn tiền cho bạn.
             </p>
           </>
         ) : (
           <>
-            <XCircle className="w-14 h-14 text-red-500 mx-auto" />
+            <XCircle className="w-14 h-14 text-red-500 mx-auto" aria-hidden="true" />
             <h1 className="text-xl font-bold text-slate-900 mt-4">Thanh toán thất bại hoặc bị hủy</h1>
             <p className="text-sm text-slate-600 mt-2">
-              Đơn hàng <strong>{result.order.order_code}</strong> đã chuyển sang trạng thái <strong>Thanh toán lỗi</strong> và hệ thống đã tự động hoàn kho từng sản phẩm + hoàn lượt voucher.
+              Đơn hàng <strong>{order.order_code}</strong> chưa được thanh toán. Mã giảm giá đã dùng được trả lại cho bạn. Bạn có thể đưa các món (gồm thiệp, kiểu gói và lời chúc) vào giỏ để đặt lại.
             </p>
           </>
         )}
+
+        {actionErr && (
+          <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+            {actionErr}
+          </div>
+        )}
+
+        {/* Order Rescue Actions for Failed / Cancelled / Expired VNPay Payments (FIX-12) */}
+        {isFailureState && order && (
+          <div className="mt-6 p-4 rounded-xl bg-rose-50/60 border border-rose-200 space-y-2.5">
+            <div className="text-xs font-bold text-slate-800">Đặt tiếp mà không cần chọn lại từ đầu</div>
+            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2.5">
+              {canRetryPending && (
+                <button
+                  type="button"
+                  disabled={Boolean(actionLoading)}
+                  onClick={handleRetryVnpay}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-[#005BAA] hover:bg-[#004684] text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  {actionLoading === 'retry' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <CreditCard className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Thanh toán lại VNPay
+                </button>
+              )}
+
+              {canSwitchToCod && (
+                <button
+                  type="button"
+                  disabled={Boolean(actionLoading)}
+                  onClick={handleSwitchToCod}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  {actionLoading === 'cod' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Truck className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Đổi sang trả tiền khi nhận
+                </button>
+              )}
+
+              {canReorder && (
+                <button
+                  type="button"
+                  disabled={Boolean(actionLoading)}
+                  onClick={handleReorder}
+                  className="min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
+                >
+                  {actionLoading === 'reorder' ? (
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                  )}
+                  Đưa lại vào giỏ
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         <div className="mt-6 flex justify-center gap-3 flex-wrap">
-          <Link to="/orders" className="px-6 py-2.5 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 transition">
+          <Link
+            to={order ? `/orders?orderId=${order.id}` : '/orders'}
+            className="min-h-[44px] inline-flex items-center justify-center px-6 py-2.5 rounded-xl bg-brand-600 text-white font-semibold text-sm hover:bg-brand-700 transition-colors"
+          >
             Xem đơn hàng của tôi
           </Link>
-          <Link to="/" className="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition">
+          <Link
+            to="/"
+            className="min-h-[44px] inline-flex items-center justify-center px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition-colors"
+          >
             Về trang chủ
           </Link>
         </div>

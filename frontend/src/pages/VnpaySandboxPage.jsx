@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   ShieldCheck,
@@ -10,8 +10,10 @@ import {
   Building2,
   Loader2,
   Lock,
+  RotateCcw,
 } from 'lucide-react';
 import api, { formatVND } from '../api/client';
+import { useReorder } from '../hooks/useReorder';
 
 const SANDBOX_BANKS = [
   { code: 'NCB', name: 'Ngân hàng NCB (Thẻ test chuẩn VNPay)' },
@@ -22,11 +24,12 @@ const SANDBOX_BANKS = [
 export default function VnpaySandboxPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const reorder = useReorder();
   const params = new URLSearchParams(location.search);
 
   const txnRef = params.get('vnp_TxnRef') || '';
   const rawAmount = Number(params.get('vnp_Amount') || 0);
-  const amountVnd = Math.round(rawAmount / 100);
+  const urlAmountVnd = Math.round(rawAmount / 100);
   const orderInfo = params.get('vnp_OrderInfo') || 'Thanh toan don hang GiftCraft';
   const tmnCode = params.get('vnp_TmnCode') || 'DEMO_TMN_CODE';
 
@@ -35,22 +38,78 @@ export default function VnpaySandboxPage() {
   const [cardHolder, setCardHolder] = useState('NGUYEN VAN A');
   const [issueDate, setIssueDate] = useState('07/15');
   const [otpCode, setOtpCode] = useState('123456');
-  const [secondsLeft, setSecondsLeft] = useState(15 * 60);
+
+  const [sessionLoading, setSessionLoading] = useState(Boolean(txnRef));
+  const [sessionInfo, setSessionInfo] = useState(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const expiresAtMsRef = useRef(null);
+
   const [submittingCode, setSubmittingCode] = useState('');
+  const [reordering, setReordering] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setSecondsLeft((s) => (s > 0 ? s - 1 : 0));
-    }, 1000);
+    if (!txnRef) {
+      setSessionLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setSessionLoading(true);
+    api
+      .get(`/payments/vnpay/session/${encodeURIComponent(txnRef)}`)
+      .then((res) => {
+        if (cancelled) return;
+        const data = res.data?.data || {};
+        setSessionInfo(data);
+        const closedByStatus = Boolean(data.order_status && data.order_status !== 'PENDING_PAYMENT');
+        const remaining = data.is_expired || closedByStatus
+          ? 0
+          : Math.max(0, Math.floor(Number(data.remaining_seconds ?? 0)));
+        const parsedExpires = data.expires_at ? Date.parse(data.expires_at) : NaN;
+        expiresAtMsRef.current =
+          remaining <= 0
+            ? Date.now()
+            : !Number.isNaN(parsedExpires)
+              ? parsedExpires
+              : Date.now() + remaining * 1000;
+        setSecondsLeft(remaining);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err.response?.data?.message || 'Không thể tải trạng thái phiên thanh toán VNPay.');
+        expiresAtMsRef.current = Date.now();
+        setSecondsLeft(0);
+        setSessionInfo({ is_expired: true });
+      })
+      .finally(() => {
+        if (!cancelled) setSessionLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [txnRef]);
+
+  useEffect(() => {
+    if (sessionLoading || expiresAtMsRef.current === null) return undefined;
+    const syncRemaining = () => {
+      const next = Math.max(0, Math.ceil((expiresAtMsRef.current - Date.now()) / 1000));
+      setSecondsLeft(next);
+    };
+    syncRemaining();
+    const timer = setInterval(syncRemaining, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [sessionLoading, sessionInfo]);
+
+  const amountVnd = urlAmountVnd > 0 ? urlAmountVnd : Number(sessionInfo?.amount || 0);
+  const isClosedByStatus = Boolean(sessionInfo?.order_status && sessionInfo.order_status !== 'PENDING_PAYMENT');
+  const isExpired = !sessionLoading && (Boolean(sessionInfo?.is_expired) || isClosedByStatus || secondsLeft <= 0);
 
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
 
   const completeTransaction = async (responseCode) => {
-    if (submittingCode) return;
+    if (submittingCode || isExpired || sessionLoading) return;
     setError('');
 
     if (responseCode === '00') {
@@ -82,21 +141,38 @@ export default function VnpaySandboxPage() {
       }
       navigate(returnUrl, { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || err.message || 'Không thể xử lý giao dịch VNPay Sandbox.');
+      const msg = err.response?.data?.message || err.message || 'Không thể xử lý giao dịch VNPay.';
+      setError(msg);
+      if (err.response?.status === 400) {
+        setSecondsLeft(0);
+        setSessionInfo((prev) => ({ ...(prev || {}), is_expired: true }));
+      }
       setSubmittingCode('');
     }
   };
 
-  if (!txnRef || amountVnd <= 0) {
+  const handleReorderExpired = async () => {
+    if (!sessionInfo?.order_id || reordering) return;
+    setReordering(true);
+    setError('');
+    try {
+      await reorder(sessionInfo.order_id);
+    } catch (err) {
+      setError(err.message);
+      setReordering(false);
+    }
+  };
+
+  if (!txnRef || (!sessionLoading && amountVnd <= 0)) {
     return (
       <div className="max-w-lg mx-auto px-4 py-16 text-center">
         <div className="bg-white rounded-2xl border border-slate-200 p-8 space-y-4">
-          <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto" />
+          <AlertTriangle className="w-12 h-12 text-amber-500 mx-auto" aria-hidden="true" />
           <h1 className="text-xl font-bold text-slate-900">Phiên thanh toán VNPay không hợp lệ</h1>
           <p className="text-sm text-slate-600">
             Thiếu thông tin giao dịch hoặc số tiền thanh toán. Vui lòng quay lại đơn hàng để thanh toán lại.
           </p>
-          <Link to="/orders" className="inline-block px-5 py-2.5 rounded-xl bg-brand-600 text-white text-sm font-semibold">
+          <Link to="/orders" className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-brand-600 text-white text-sm font-semibold hover:bg-brand-700 transition-colors">
             Về danh sách đơn hàng
           </Link>
         </div>
@@ -105,38 +181,90 @@ export default function VnpaySandboxPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8">
+    <div className="w-full max-w-4xl mx-auto px-4 sm:px-6 py-8">
       {/* Banner */}
       <div className="mb-6 rounded-2xl bg-gradient-to-r from-[#005BAA] to-[#0074D9] text-white p-5 sm:p-6 shadow-md flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="px-2.5 py-1 rounded-lg bg-white text-[#005BAA] font-black text-sm tracking-tight">
               VNPAY
             </span>
-            <span className="px-2.5 py-0.5 rounded-full bg-amber-400/20 border border-amber-300/40 text-amber-100 text-[11px] font-bold">
-              ĐỒ ÁN THỰC NGHIỆM · SANDBOX MÔ PHỎNG
-            </span>
+            {sessionInfo?.order_code && (
+              <span className="px-2.5 py-0.5 rounded-full bg-white/15 border border-white/25 text-white text-[11px] font-semibold">
+                Đơn {sessionInfo.order_code}
+              </span>
+            )}
           </div>
-          <h1 className="text-lg sm:text-xl font-bold mt-2">Cổng Thanh Toán Thử Nghiệm VNPay Sandbox</h1>
+          <h1 className="text-lg sm:text-xl font-bold mt-2">Cổng Thanh Toán VNPay</h1>
           <p className="text-xs text-blue-100 mt-0.5">
-            Xác thực chữ ký bảo mật HMAC-SHA512 thật ở máy chủ · Không trừ tiền thật.
+            Môi trường thanh toán thử nghiệm VNPay Sandbox — Không trừ tiền thật
           </p>
         </div>
-        <div className="bg-white/15 backdrop-blur rounded-xl px-4 py-2.5 text-center border border-white/20">
+        <div
+          className={`backdrop-blur rounded-xl px-4 py-2.5 text-center border shrink-0 ${
+            isExpired
+              ? 'bg-red-500/25 border-red-200/50'
+              : 'bg-white/15 border-white/20'
+          }`}
+          aria-live="polite"
+        >
           <div className="text-[11px] text-blue-100 flex items-center justify-center gap-1">
-            <Clock className="w-3.5 h-3.5" /> Giao dịch hết hạn sau
+            <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+            {isExpired ? 'Phiên đã hết hạn' : 'Giao dịch hết hạn sau'}
           </div>
-          <div className="text-2xl font-extrabold font-mono tracking-wider mt-0.5">
-            {mm}:{ss}
+          <div className="text-2xl font-extrabold font-mono tabular-nums tracking-wider mt-0.5">
+            {sessionLoading ? '--:--' : `${mm}:${ss}`}
           </div>
         </div>
       </div>
 
-      <div className="grid md:grid-cols-5 gap-6 items-start">
+      {/* Expired / Closed Payment Notice */}
+      {isExpired && (
+        <div className="mb-6 rounded-2xl border border-red-200 bg-red-50 p-4 sm:p-5 text-red-900 space-y-3">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              <h2 className="font-bold text-sm sm:text-base">
+                {sessionInfo?.order_status && sessionInfo.order_status !== 'PENDING_PAYMENT'
+                  ? 'Đơn hàng này không còn ở trạng thái chờ thanh toán'
+                  : 'Phiên thanh toán VNPay (15 phút) đã hết hạn'}
+              </h2>
+              <p className="text-xs sm:text-sm text-red-800">
+                Hệ thống đã tự động khóa thanh toán để bảo vệ tồn kho và hoàn lại sản phẩm/voucher. Bạn có thể quay lại Đơn hàng để kiểm tra hoặc đưa lại hộp quà vào giỏ hàng để đặt lại nhanh.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <Link
+              to="/orders"
+              className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold transition-colors"
+            >
+              Xem đơn hàng &amp; Mua lại
+            </Link>
+            {sessionInfo?.order_id && (
+              <button
+                type="button"
+                disabled={reordering}
+                onClick={handleReorderExpired}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 rounded-xl bg-white hover:bg-rose-50 border border-rose-300 text-brand-700 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-60"
+              >
+                {reordering ? (
+                  <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                )}
+                Đưa lại vào giỏ hàng
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-6 items-start">
         {/* Order & Transaction Summary */}
-        <div className="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-sm">
+        <div className="min-w-0 md:col-span-2 bg-white rounded-2xl border border-slate-200 p-5 space-y-4 text-sm">
           <div className="font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#005BAA]" /> Thông tin đơn hàng
+            <ShieldCheck className="w-4 h-4 text-[#005BAA]" aria-hidden="true" /> Thông tin đơn hàng
           </div>
           <div className="space-y-2.5 text-xs">
             <div className="flex justify-between gap-2">
@@ -157,9 +285,9 @@ export default function VnpaySandboxPage() {
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex items-center justify-between">
+          <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-slate-600">Số tiền thanh toán</span>
-            <span className="text-xl font-extrabold text-[#005BAA]">{formatVND(amountVnd)}</span>
+            <span className="text-xl font-extrabold text-[#005BAA] tabular-nums">{formatVND(amountVnd)}</span>
           </div>
 
           <div className="p-3 rounded-xl bg-blue-50 border border-blue-100 text-[11px] text-blue-900 space-y-1">
@@ -172,20 +300,21 @@ export default function VnpaySandboxPage() {
         </div>
 
         {/* Sandbox Card Form & Result Controls */}
-        <div className="md:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
+        <div className="min-w-0 md:col-span-3 bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-4">
           <div className="font-bold text-slate-900 flex items-center gap-2 pb-2 border-b border-slate-100">
-            <CreditCard className="w-4 h-4 text-[#005BAA]" /> Thông tin thẻ nội địa / Tài khoản test
+            <CreditCard className="w-4 h-4 text-[#005BAA]" aria-hidden="true" /> Thông tin thẻ nội địa / Tài khoản test
           </div>
 
           <div className="space-y-3 text-sm">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
-                <Building2 className="w-3.5 h-3.5" /> Ngân hàng thanh toán
+                <Building2 className="w-3.5 h-3.5" aria-hidden="true" /> Ngân hàng thanh toán
               </label>
               <select
                 value={bankCode}
+                disabled={isExpired}
                 onChange={(e) => setBankCode(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm disabled:bg-slate-100 disabled:text-slate-500"
               >
                 {SANDBOX_BANKS.map((b) => (
                   <option key={b.code} value={b.code}>
@@ -199,8 +328,9 @@ export default function VnpaySandboxPage() {
               <label className="block text-xs font-semibold text-slate-600 mb-1">Số thẻ</label>
               <input
                 value={cardNumber}
+                disabled={isExpired}
                 onChange={(e) => setCardNumber(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
 
@@ -209,27 +339,30 @@ export default function VnpaySandboxPage() {
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Tên chủ thẻ (không dấu)</label>
                 <input
                   value={cardHolder}
+                  disabled={isExpired}
                   onChange={(e) => setCardHolder(e.target.value.toUpperCase())}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 uppercase text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 uppercase text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
               <div>
                 <label className="block text-xs font-semibold text-slate-600 mb-1">Ngày phát hành (MM/YY)</label>
                 <input
                   value={issueDate}
+                  disabled={isExpired}
                   onChange={(e) => setIssueDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm disabled:bg-slate-100 disabled:text-slate-500"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Mã OTP xác thực ngân hàng (Sandbox)</label>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">Mã OTP xác thực ngân hàng</label>
               <input
                 value={otpCode}
+                disabled={isExpired}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="123456"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm tracking-widest"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 font-mono text-sm tracking-widest disabled:bg-slate-100 disabled:text-slate-500"
               />
             </div>
           </div>
@@ -243,43 +376,43 @@ export default function VnpaySandboxPage() {
           <div className="pt-2 space-y-2.5">
             <button
               type="button"
-              disabled={Boolean(submittingCode)}
+              disabled={Boolean(submittingCode) || sessionLoading || isExpired}
               onClick={() => completeTransaction('00')}
-              className="w-full py-3 px-4 rounded-xl bg-[#005BAA] hover:bg-[#004684] text-white font-bold text-sm transition flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[44px] py-3 px-4 rounded-xl bg-[#005BAA] hover:bg-[#004684] text-white font-bold text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {submittingCode === '00' ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+              {submittingCode === '00' || sessionLoading ? (
+                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               ) : (
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
               )}
               Xác nhận Thanh toán thành công (Mã 00)
             </button>
 
-            <div className="grid sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
                 type="button"
-                disabled={Boolean(submittingCode)}
+                disabled={Boolean(submittingCode) || sessionLoading || isExpired}
                 onClick={() => completeTransaction('24')}
-                className="py-2.5 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-semibold text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] py-2.5 px-3 rounded-xl bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {submittingCode === '24' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <XCircle className="w-3.5 h-3.5" />}
+                {submittingCode === '24' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <XCircle className="w-3.5 h-3.5" aria-hidden="true" />}
                 Hủy thanh toán (Mã 24)
               </button>
               <button
                 type="button"
-                disabled={Boolean(submittingCode)}
+                disabled={Boolean(submittingCode) || sessionLoading || isExpired}
                 onClick={() => completeTransaction('51')}
-                className="py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-semibold text-xs transition flex items-center justify-center gap-1.5 disabled:opacity-60"
+                className="min-h-[44px] py-2.5 px-3 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 font-semibold text-xs transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                {submittingCode === '51' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <AlertTriangle className="w-3.5 h-3.5" />}
+                {submittingCode === '51' ? <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" /> : <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />}
                 Thẻ không đủ số dư (Mã 51)
               </button>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-400 flex items-center justify-center gap-1.5">
-            <Lock className="w-3.5 h-3.5" />
-            <span>Mọi callback trả về /payment-result đều được Backend xác thực chữ ký HMAC-SHA512 và đối chiếu số tiền.</span>
+          <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-center gap-1.5">
+            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Mọi phản hồi về /payment-result đều được xác thực chữ ký HMAC-SHA512 và đối chiếu số tiền ở máy chủ.</span>
           </div>
         </div>
       </div>

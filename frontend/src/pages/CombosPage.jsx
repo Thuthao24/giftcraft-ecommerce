@@ -1,189 +1,122 @@
 import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Package, ShoppingBag, Sparkles, Clock, CheckCircle2 } from 'lucide-react';
-import api, { formatVND } from '../api/client';
-import { useCart } from '../context/CartContext';
-import ProductImage from '../components/ProductImage';
-import { formatHubLabel } from '../utils/labels';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Sparkles } from 'lucide-react';
+import api from '../api/client';
+import ChipRow from '../components/ChipRow';
+import ComboCard from '../components/ComboCard';
+import ShopTabs from '../components/ShopTabs';
+import { OCCASIONS, RECIPIENTS } from '../utils/giftOptions';
 
-const OCCASIONS = ['Tất cả', 'Sinh nhật', 'Valentine', '8/3', 'Kỷ niệm', 'Giáng sinh', 'Tốt nghiệp'];
+const BUDGETS = [
+  { value: '', label: 'Mọi ngân sách' },
+  { value: '0-300000', label: 'Dưới 300k' },
+  { value: '300000-500000', label: '300k – 500k' },
+  { value: '500000-', label: 'Trên 500k' },
+];
+const SORTS = [
+  { value: '', label: 'Mặc định' },
+  { value: 'price_asc', label: 'Giá thấp đến cao' },
+  { value: 'price_desc', label: 'Giá cao đến thấp' },
+  { value: 'savings', label: 'Tiết kiệm nhiều nhất' },
+];
+const hasTag = (csv, tag) => !tag || String(csv || '').toLowerCase().split(',').some((s) => s.trim() === tag.toLowerCase());
 
 export default function CombosPage() {
-  const [combos, setCombos] = useState([]);
-  const [occasion, setOccasion] = useState('Tất cả');
-  const [addedId, setAddedId] = useState(null);
-  const [messages, setMessages] = useState({});
-  const { addCombo, hub } = useCart();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [combos, setCombos] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const occasion = searchParams.get('occasion') || '';
+  const recipient = searchParams.get('recipient') || '';
+  const budget = searchParams.get('budget') || '';
+  const sort = searchParams.get('sort') || '';
+
+  const update = (key, value) =>
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (value) next.set(key, value);
+      else next.delete(key);
+      return next;
+    });
 
   useEffect(() => {
-    api.get('/giftbox/combos').then((r) => setCombos(r.data.data || [])).catch(() => {});
+    api.get('/giftbox/combos').then((r) => setCombos(r.data.data || [])).catch(() => setFailed(true));
   }, []);
 
-  const filtered = combos.filter((c) => {
-    if (occasion === 'Tất cả') return true;
-    return String(c.occasions || '').toLowerCase().includes(occasion.toLowerCase());
-  });
+  const [minBudget, maxBudget] = budget.split('-').map(Number);
+  const filtered = (combos || [])
+    .filter((c) => hasTag(c.occasions, occasion) && hasTag(c.recipients, recipient))
+    .filter((c) => !budget || (Number(c.price) >= minBudget && (!maxBudget || Number(c.price) <= maxBudget)))
+    .sort((a, b) => {
+      if (sort === 'price_asc') return a.price - b.price;
+      if (sort === 'price_desc') return b.price - a.price;
+      if (sort === 'savings') return b.savings_percent - a.savings_percent;
+      return 0;
+    });
+  const selectClass = 'w-full min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-base sm:text-sm';
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
+      <ShopTabs />
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-5">
         <div className="min-w-0">
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 bg-rose-50 px-3 py-1 rounded-full">
-            <Clock className="w-3.5 h-3.5" /> {hub === 'Ho Chi Minh' ? 'Giao nhanh 2–4h tại TP.HCM' : `Khu vực: ${formatHubLabel(hub)}`}
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 mt-2 flex items-center gap-2">
-            <Package className="w-6 h-6 sm:w-7 sm:h-7 text-brand-600 shrink-0" />
-            <span>Bộ sưu tập Hộp Quà Có Sẵn ({combos.length} Combo)</span>
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Phối sẵn tinh tế từ các sản phẩm thật, tiết kiệm 10% so với mua lẻ — minh bạch từng món bên trong hộp & trừ tồn kho từng thành phần.
+          <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Hộp quà có sẵn</h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Phối sẵn, rẻ hơn mua lẻ từng món, tặng kèm thiệp tiêu chuẩn viết tay miễn phí.
           </p>
         </div>
         <Link
           to="/builder"
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 text-brand-700 font-semibold text-sm hover:bg-rose-100 shrink-0"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 rounded-xl bg-rose-50 text-brand-700 font-semibold text-sm hover:bg-rose-100 shrink-0"
         >
-          <Sparkles className="w-4 h-4" /> Hoặc tự phối hộp riêng →
+          <Sparkles className="w-4 h-4" aria-hidden="true" /> Tự phối hộp riêng
         </Link>
       </div>
 
-      {/* Quick Occasion Chips with right-edge horizontal scroll fade cue on mobile */}
-      <div className="relative mb-6">
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-2 pr-8">
-          {OCCASIONS.map((o) => (
-            <button
-              key={o}
-              type="button"
-              onClick={() => setOccasion(o)}
-              className={`px-4 py-2 sm:py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap shrink-0 transition ${
-                occasion === o
-                  ? 'bg-brand-600 text-white border-brand-600'
-                  : 'bg-white text-slate-700 border-slate-200 hover:border-brand-400'
-              }`}
-            >
-              {o}
-            </button>
-          ))}
-        </div>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none sm:hidden absolute right-0 top-0 bottom-2 w-9 bg-gradient-to-l from-rose-50/95 via-rose-50/60 to-transparent"
+      <div className="space-y-3 mb-6">
+        <ChipRow
+          label="Dịp tặng"
+          value={occasion}
+          onChange={(v) => update('occasion', v)}
+          options={[{ value: '', label: 'Mọi dịp' }, ...OCCASIONS]}
         />
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <select aria-label="Người nhận" value={recipient} onChange={(e) => update('recipient', e.target.value)} className={selectClass}>
+            <option value="">Mọi người nhận</option>
+            {RECIPIENTS.map((r) => <option key={r}>{r}</option>)}
+          </select>
+          <select aria-label="Ngân sách" value={budget} onChange={(e) => update('budget', e.target.value)} className={selectClass}>
+            {BUDGETS.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
+          </select>
+          <select aria-label="Sắp xếp" value={sort} onChange={(e) => update('sort', e.target.value)} className={selectClass}>
+            {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+          </select>
+        </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
-        {filtered.map((c) => {
-          const isOutOfStock = (c.items || []).some(
-            (it) => !Number(it.is_active ?? 1) || Number(it.stock) < Number(it.quantity || 1)
-          );
-          const cardMsg = messages[c.id] || '';
-          const giftThumbs = (c.items || []).filter((it) => it.item_type === 'gift' && it.image_url).slice(0, 3);
-
-          return (
-            <div
-              key={c.id}
-              className="bg-white rounded-2xl border border-slate-200 overflow-hidden flex flex-col hover:shadow-md transition"
-            >
-              {/* Visual Combo Photo Collage using real synced product images */}
-              <div className="relative bg-slate-50">
-                {giftThumbs.length >= 3 ? (
-                  <div className="grid grid-cols-3 gap-0.5 aspect-[16/10] bg-rose-100/50">
-                    {giftThumbs.map((it) => (
-                      <ProductImage
-                        key={it.product_id}
-                        src={it.image_url}
-                        alt={it.name}
-                        className="w-full h-full object-cover"
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <div className="aspect-[16/10]">
-                    <ProductImage src={c.image_url} alt={c.name} className="w-full h-full object-cover" />
-                  </div>
-                )}
-                <span className="absolute top-3 left-3 px-2.5 py-1 rounded-full bg-brand-600 text-white text-xs font-bold shadow">
-                  Tiết kiệm 10%
-                </span>
-                {hub === 'Ho Chi Minh' && (
-                  <span className="absolute top-3 right-3 px-2.5 py-1 rounded-full bg-emerald-600 text-white text-xs font-semibold shadow">
-                    Giao trong ngày
-                  </span>
-                )}
-              </div>
-
-              <div className="p-4 sm:p-5 flex-1 flex flex-col">
-                <div className="text-xs text-slate-400 font-mono">{c.code} · {c.occasions}</div>
-                <h2 className="font-bold text-base sm:text-lg text-slate-900 mt-1">{c.name}</h2>
-                <p className="text-xs text-slate-500 mt-1 line-clamp-2">{c.description}</p>
-
-                {/* What's inside the box */}
-                <div className="mt-3 p-3 rounded-xl bg-rose-50/50 border border-rose-100 text-xs">
-                  <div className="font-bold text-slate-800 mb-1.5">Bên trong hộp gồm ({c.items?.length || 0} thành phần):</div>
-                  <ul className="space-y-1 text-slate-600">
-                    {(c.items || []).map((it) => (
-                      <li key={it.product_id} className="flex justify-between gap-2">
-                        <span className="truncate">• {it.name} (×{it.quantity})</span>
-                        <span className="text-slate-400 shrink-0">Kho: {it.stock}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                {/* Optional combo greeting message (<= 100 chars) */}
-                <div className="mt-3">
-                  <input
-                    maxLength={100}
-                    value={cardMsg}
-                    onChange={(e) => setMessages({ ...messages, [c.id]: e.target.value })}
-                    placeholder="Lời chúc kèm combo (tùy chọn, ≤ 100 ký tự)..."
-                    className="w-full px-3 py-2 rounded-lg border border-slate-200 text-base sm:text-xs focus:outline-none focus:border-brand-500"
-                  />
-                </div>
-
-                <div className="mt-auto pt-4 flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-xs text-slate-400 line-through">
-                      {formatVND(
-                        (() => {
-                          const componentSum = (c.items || []).reduce(
-                            (sum, it) => sum + Number(it.price || 0) * Number(it.quantity || 1),
-                            0
-                          );
-                          return componentSum > Number(c.price)
-                            ? componentSum
-                            : Math.round(Number(c.price) / 0.9 / 1000) * 1000;
-                        })()
-                      )}
-                    </div>
-                    <div className="text-lg sm:text-xl font-extrabold text-brand-700">{formatVND(c.price)}</div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isOutOfStock}
-                    onClick={() => {
-                      const ok = addCombo(c, cardMsg);
-                      if (ok) {
-                        setAddedId(c.id);
-                        setTimeout(() => setAddedId(null), 1500);
-                      }
-                    }}
-                    className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-600 text-white text-xs font-semibold hover:bg-brand-700 transition disabled:bg-slate-300 shrink-0"
-                  >
-                    {isOutOfStock ? (
-                      'Hết hàng'
-                    ) : addedId === c.id ? (
-                      <><CheckCircle2 className="w-4 h-4" /> Đã thêm!</>
-                    ) : (
-                      <><ShoppingBag className="w-4 h-4" /> Chọn hộp này</>
-                    )}
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
+      {failed ? (
+        <p role="alert" className="py-14 text-center text-sm text-slate-600">
+          Chưa tải được hộp quà. Kiểm tra kết nối mạng rồi tải lại trang nhé.
+        </p>
+      ) : combos === null ? (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {Array.from({ length: 6 }, (_, i) => <div key={i} className="h-80 rounded-2xl bg-slate-100 animate-pulse" />)}
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="py-14 px-4 text-center bg-white rounded-2xl border border-slate-200 space-y-3">
+          <p className="text-sm text-slate-600">Chưa có hộp nào khớp với lựa chọn này.</p>
+          <button
+            type="button"
+            onClick={() => setSearchParams({})}
+            className="min-h-[44px] px-4 rounded-xl bg-brand-600 text-white text-sm font-semibold"
+          >
+            Xem tất cả hộp quà
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+          {filtered.map((c) => <ComboCard key={c.id} combo={c} />)}
+        </div>
+      )}
     </div>
   );
 }

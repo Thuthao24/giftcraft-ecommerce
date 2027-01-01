@@ -118,14 +118,37 @@ if (env.nodeEnv !== 'test') {
   app.use('/api/auth/register/request-otp', strictAuthLimiter);
   app.use('/api/auth/register/resend-otp', strictAuthLimiter);
   app.use('/api/auth/register/verify-otp', strictAuthLimiter);
+  app.use('/api/auth/forgot-password/request-otp', strictAuthLimiter);
+  app.use('/api/auth/forgot-password/reset', strictAuthLimiter);
   app.use('/api/auth', authLimiter);
   app.post('/api/orders', orderLimiter);
+  app.post(
+    '/api/products/:id/stock-alert',
+    rateLimit({
+      windowMs: 10 * 60 * 1000,
+      max: 10,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: { success: false, message: 'Bạn đăng ký nhận tin quá nhanh, vui lòng thử lại sau ít phút.' },
+    })
+  );
 }
 
 app.get('/api/health', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const dbCheck = await db.pingDb();
+    // FIX-03: Piggyback throttled VNPay expiry sweep on health pings (non-fatal so health never breaks)
+    if (typeof orderRoutes.expireUnpaidVnpayOrdersThrottled === 'function') {
+      try {
+        await orderRoutes.expireUnpaidVnpayOrdersThrottled(60000);
+      } catch (expErr) {
+        logger.warn('Non-fatal unpaid VNPay expiry sweep failed during /api/health', {
+          requestId: req.requestId,
+          error: expErr.message,
+        });
+      }
+    }
     return res.json({
       success: true,
       service: 'GiftCraft API',

@@ -1,0 +1,258 @@
+const crypto = require('crypto');
+const db = require('./db');
+const env = require('./env');
+const logger = require('../utils/logger');
+
+async function getTableColumns(tableName) {
+  const [rows] = await db.query(
+    `SELECT COLUMN_NAME, COLUMN_TYPE, COLUMN_DEFAULT
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = COALESCE(DATABASE(), ?) AND TABLE_NAME = ?`,
+    [env.db.database, tableName]
+  );
+  const map = new Map();
+  for (const row of rows) {
+    map.set(String(row.COLUMN_NAME).toLowerCase(), {
+      type: String(row.COLUMN_TYPE || '').toLowerCase(),
+      defaultVal: row.COLUMN_DEFAULT,
+    });
+  }
+  return map;
+}
+
+async function addMissingColumns(tableName, columnSpecs, applied) {
+  const colMap = await getTableColumns(tableName);
+  if (colMap.size === 0) return colMap;
+
+  for (const spec of columnSpecs) {
+    const key = spec.name.toLowerCase();
+    if (!colMap.has(key)) {
+      await db.query(`ALTER TABLE \`${tableName}\` ADD COLUMN ${spec.name} ${spec.ddl}`);
+      applied.push(`${tableName}.${spec.name}`);
+      colMap.set(key, { type: spec.ddl.toLowerCase(), defaultVal: null });
+    }
+  }
+  return colMap;
+}
+
+async function ensureNewTables() {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS admin_notifications (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      type VARCHAR(40) NOT NULL DEFAULT 'NEW_ORDER',
+      order_id INT DEFAULT NULL,
+      order_code VARCHAR(40) DEFAULT NULL,
+      title VARCHAR(180) NOT NULL,
+      message VARCHAR(500) NOT NULL,
+      total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+      is_read TINYINT(1) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_admin_notif_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+      INDEX idx_admin_notif_read (is_read, created_at)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS email_verifications (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      email VARCHAR(160) NOT NULL,
+      purpose ENUM('REGISTER', 'RESET_PASSWORD') NOT NULL DEFAULT 'REGISTER',
+      otp_hash VARCHAR(128) NOT NULL,
+      full_name VARCHAR(120) NOT NULL DEFAULT '',
+      password_hash VARCHAR(255) NOT NULL DEFAULT '',
+      phone VARCHAR(25) DEFAULT '',
+      default_address VARCHAR(300) DEFAULT '',
+      attempts INT NOT NULL DEFAULT 0,
+      max_attempts INT NOT NULL DEFAULT 5,
+      expires_at DATETIME NOT NULL,
+      last_sent_at DATETIME NOT NULL,
+      consumed_at DATETIME DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_email_verif_lookup (email, purpose, consumed_at),
+      INDEX idx_email_verif_expires (expires_at)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS user_addresses (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      user_id INT NOT NULL,
+      label VARCHAR(60) NOT NULL DEFAULT 'Nhà riêng',
+      recipient_name VARCHAR(120) NOT NULL DEFAULT '',
+      recipient_phone VARCHAR(25) NOT NULL DEFAULT '',
+      province VARCHAR(100) NOT NULL DEFAULT '',
+      district VARCHAR(100) NOT NULL DEFAULT '',
+      street VARCHAR(200) NOT NULL DEFAULT '',
+      is_default TINYINT(1) NOT NULL DEFAULT 0,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_user_addresses_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+      INDEX idx_user_addresses_user (user_id, is_default)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS stock_alerts (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      product_id INT NOT NULL,
+      email VARCHAR(160) NOT NULL,
+      notified_at DATETIME DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_stock_alerts_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+      UNIQUE KEY uq_stock_alerts_product_email (product_id, email),
+      INDEX idx_stock_alerts_pending (product_id, notified_at)
+    ) ENGINE=InnoDB
+  `);
+}
+
+async function runRuntimeMigrations({ silent = false } = {}) {
+  if (env.dbClient === 'sqlite') {
+    return { skipped: true, reason: 'sqlite', applied: [] };
+  }
+
+  db.initDb();
+  const applied = [];
+
+  await ensureNewTables();
+
+  // 1. users: email_verified + expand role ENUM('customer', 'staff', 'admin')
+  const userCols = await addMissingColumns(
+    'users',
+    [{ name: 'email_verified', ddl: 'TINYINT(1) NOT NULL DEFAULT 1 AFTER role' }],
+    applied
+  );
+  if (userCols.has('role') && !userCols.get('role').type.includes("'staff'")) {
+    await db.query(
+      "ALTER TABLE users MODIFY COLUMN role ENUM('customer', 'staff', 'admin') NOT NULL DEFAULT 'customer'"
+    );
+    applied.push('users.role(ENUM+staff)');
+  }
+
+  // 2. email_verifications: expand purpose ENUM('REGISTER', 'RESET_PASSWORD') + safe defaults
+  const evCols = await getTableColumns('email_verifications');
+  if (evCols.has('purpose') && !evCols.get('purpose').type.includes("'reset_password'")) {
+    await db.query(
+      "ALTER TABLE email_verifications MODIFY COLUMN purpose ENUM('REGISTER', 'RESET_PASSWORD') NOT NULL DEFAULT 'REGISTER'"
+    );
+    applied.push('email_verifications.purpose(ENUM+RESET_PASSWORD)');
+  }
+  if (evCols.has('full_name') && evCols.get('full_name').defaultVal === null) {
+    await db.query("ALTER TABLE email_verifications MODIFY COLUMN full_name VARCHAR(120) NOT NULL DEFAULT ''");
+    applied.push('email_verifications.full_name(default)');
+  }
+  if (evCols.has('password_hash') && evCols.get('password_hash').defaultVal === null) {
+    await db.query("ALTER TABLE email_verifications MODIFY COLUMN password_hash VARCHAR(255) NOT NULL DEFAULT ''");
+    applied.push('email_verifications.password_hash(default)');
+  }
+
+  // 3. products: metadata + low_stock_threshold + gallery_images_json
+  await addMissingColumns(
+    'products',
+    [
+      { name: 'low_stock_threshold', ddl: 'INT NOT NULL DEFAULT 5 AFTER stock' },
+      { name: 'material', ddl: "VARCHAR(255) DEFAULT '' AFTER dimensions" },
+      { name: 'color', ddl: "VARCHAR(200) DEFAULT '' AFTER material" },
+      { name: 'weight_g', ddl: 'INT NOT NULL DEFAULT 0 AFTER color' },
+      { name: 'box_suggestion', ddl: "VARCHAR(350) DEFAULT '' AFTER weight_g" },
+      { name: 'gallery_images_json', ddl: 'TEXT DEFAULT NULL AFTER image_url' },
+    ],
+    applied
+  );
+
+  // Set packaging default low-stock threshold = 15 where still default 5
+  const [pkgRes] = await db.query(
+    `UPDATE products
+     SET low_stock_threshold = 15
+     WHERE item_type IN ('box', 'card', 'wrap') AND low_stock_threshold = 5`
+  );
+  if (Number(pkgRes.affectedRows || 0) > 0) {
+    applied.push(`products.low_stock_threshold(packaging=${pkgRes.affectedRows})`);
+  }
+
+  // 4. shipping_methods: max_freeship_discount
+  await addMissingColumns(
+    'shipping_methods',
+    [{ name: 'max_freeship_discount', ddl: 'DECIMAL(12,2) DEFAULT NULL AFTER free_shipping_threshold' }],
+    applied
+  );
+
+  // 5. orders: shipping_subsidy, refund tracking, return stock pending, gift sender & delivery note
+  await addMissingColumns(
+    'orders',
+    [
+      { name: 'refund_status', ddl: "VARCHAR(24) NOT NULL DEFAULT 'NONE' AFTER payment_status" },
+      { name: 'refund_amount_actual', ddl: 'DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER refund_status' },
+      { name: 'refund_reference', ddl: "VARCHAR(120) DEFAULT '' AFTER refund_amount_actual" },
+      { name: 'shipping_subsidy', ddl: 'DECIMAL(12,2) NOT NULL DEFAULT 0 AFTER shipping_fee' },
+      { name: 'is_gift_for_other', ddl: 'TINYINT(1) NOT NULL DEFAULT 0 AFTER hide_price' },
+      { name: 'sender_name', ddl: "VARCHAR(120) DEFAULT '' AFTER is_gift_for_other" },
+      { name: 'sender_phone', ddl: "VARCHAR(25) DEFAULT '' AFTER sender_name" },
+      { name: 'delivery_note', ddl: "VARCHAR(300) DEFAULT '' AFTER delivery_time_slot" },
+      { name: 'return_stock_pending', ddl: 'TINYINT(1) NOT NULL DEFAULT 0 AFTER stock_restored' },
+    ],
+    applied
+  );
+
+  // 6. payments: expand status ENUM to include PENDING_REFUND
+  const payCols = await getTableColumns('payments');
+  if (payCols.has('status') && !payCols.get('status').type.includes("'pending_refund'")) {
+    await db.query(
+      "ALTER TABLE payments MODIFY COLUMN status ENUM('PENDING', 'SUCCESS', 'FAILED', 'PENDING_REFUND', 'REFUNDED') NOT NULL DEFAULT 'PENDING'"
+    );
+    applied.push('payments.status(ENUM+PENDING_REFUND)');
+  }
+  // VARCHAR(20) rejected codes such as CANCELLED_PENDING_REFUND, so cancelling a paid order failed
+  if (payCols.has('response_code') && payCols.get('response_code').type === 'varchar(20)') {
+    await db.query('ALTER TABLE payments MODIFY COLUMN response_code VARCHAR(60) DEFAULT NULL');
+    applied.push('payments.response_code(VARCHAR 60)');
+  }
+
+  // 7. return_requests: bank info, refund_reference, faulty/restocked item JSON
+  await addMissingColumns(
+    'return_requests',
+    [
+      { name: 'faulty_items_json', ddl: 'TEXT DEFAULT NULL AFTER reason' },
+      { name: 'bank_name', ddl: "VARCHAR(120) DEFAULT '' AFTER evidence_url" },
+      { name: 'bank_account', ddl: "VARCHAR(60) DEFAULT '' AFTER bank_name" },
+      { name: 'bank_holder', ddl: "VARCHAR(120) DEFAULT '' AFTER bank_account" },
+      { name: 'refund_reference', ddl: "VARCHAR(120) DEFAULT '' AFTER refund_amount" },
+      { name: 'restocked_items_json', ddl: 'TEXT DEFAULT NULL AFTER restocked' },
+    ],
+    applied
+  );
+
+  // 8. reviews: combo_id, packaging_rating, image_url, edit_count, updated_at
+  await addMissingColumns(
+    'reviews',
+    [
+      { name: 'combo_id', ddl: 'INT DEFAULT NULL AFTER product_id' },
+      { name: 'packaging_rating', ddl: 'TINYINT DEFAULT NULL AFTER rating' },
+      { name: 'image_url', ddl: "VARCHAR(500) DEFAULT '' AFTER comment" },
+      { name: 'edit_count', ddl: 'TINYINT NOT NULL DEFAULT 0 AFTER admin_reply' },
+      { name: 'updated_at', ddl: 'DATETIME DEFAULT NULL AFTER created_at' },
+    ],
+    applied
+  );
+
+  // 9. FIX-06: LOVE15 / VIP20 were printed in the public UI. Rename the leaked seed vouchers once
+  // (usage history keeps working because orders reference voucher_id).
+  for (const leaked of ['LOVE15', 'VIP20']) {
+    const nextCode = `${leaked.replace(/\d+$/, '')}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const [res] = await db.query(
+      "UPDATE vouchers SET code = ? WHERE code = ? AND distribution_type = 'MANUAL_CODE' AND description LIKE 'Mã bí mật%'",
+      [nextCode, leaked]
+    );
+    if (Number(res.affectedRows || 0) > 0) applied.push(`vouchers.${leaked}(renamed)`);
+  }
+
+  if (!silent) {
+    logger.info('Runtime MySQL migrations verified', {
+      database: env.db.database,
+      appliedCount: applied.length,
+      applied,
+    });
+  }
+
+  return { skipped: false, applied };
+}
+
+module.exports = { runRuntimeMigrations };

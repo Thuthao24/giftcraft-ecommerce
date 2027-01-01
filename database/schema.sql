@@ -1,5 +1,5 @@
 -- GiftCraft E-Commerce MySQL 8.0 Schema
--- Standardized for UC01-UC20, UC22-UC25 (T01 + T12) + Stage B Audit Hardening (22 Tables)
+-- Standardized for UC01-UC20, UC22-UC25 (T01 + T12) + Stage B Audit Hardening + Wave 1-3 Upgrades (26 Tables)
 
 CREATE DATABASE IF NOT EXISTS giftcraft_db
   CHARACTER SET utf8mb4
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash VARCHAR(255) NOT NULL,
   phone VARCHAR(25) DEFAULT '',
   default_address VARCHAR(300) DEFAULT '',
-  role ENUM('customer', 'admin') NOT NULL DEFAULT 'customer',
+  role ENUM('customer', 'staff', 'admin') NOT NULL DEFAULT 'customer',
   email_verified TINYINT(1) NOT NULL DEFAULT 1,
   is_locked TINYINT(1) NOT NULL DEFAULT 0,
   token_version INT NOT NULL DEFAULT 0,
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS products (
   cost_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   price DECIMAL(12,2) NOT NULL,
   stock INT NOT NULL DEFAULT 0,
+  low_stock_threshold INT NOT NULL DEFAULT 5,
   dimensions VARCHAR(60) DEFAULT '',
   material VARCHAR(255) DEFAULT '',
   color VARCHAR(200) DEFAULT '',
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS products (
   occasions VARCHAR(255) DEFAULT '',
   hobbies VARCHAR(255) DEFAULT '',
   image_url VARCHAR(500) DEFAULT '',
+  gallery_images_json TEXT DEFAULT NULL,
   source_ref VARCHAR(300) DEFAULT '',
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -123,6 +125,7 @@ CREATE TABLE IF NOT EXISTS shipping_methods (
   zone ENUM('inner_city', 'outer_province', 'all') NOT NULL DEFAULT 'all',
   fee DECIMAL(12,2) NOT NULL DEFAULT 0,
   free_shipping_threshold DECIMAL(12,2) NOT NULL DEFAULT 500000,
+  max_freeship_discount DECIMAL(12,2) DEFAULT NULL,
   estimated_days VARCHAR(50) DEFAULT '2-3 ngày',
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   CONSTRAINT chk_shipping_fee CHECK (fee >= 0 AND free_shipping_threshold >= 0)
@@ -159,6 +162,9 @@ CREATE TABLE IF NOT EXISTS orders (
   status VARCHAR(32) NOT NULL DEFAULT 'PENDING_CONFIRMATION',
   payment_method ENUM('COD', 'VNPAY') NOT NULL DEFAULT 'COD',
   payment_status ENUM('UNPAID', 'PAID', 'FAILED', 'REFUNDED') NOT NULL DEFAULT 'UNPAID',
+  refund_status VARCHAR(24) NOT NULL DEFAULT 'NONE',
+  refund_amount_actual DECIMAL(12,2) NOT NULL DEFAULT 0,
+  refund_reference VARCHAR(120) DEFAULT '',
   voucher_id INT DEFAULT NULL,
   voucher_code VARCHAR(40) DEFAULT NULL,
   shipping_method_id INT DEFAULT NULL,
@@ -166,17 +172,23 @@ CREATE TABLE IF NOT EXISTS orders (
   subtotal DECIMAL(12,2) NOT NULL DEFAULT 0,
   discount_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
   shipping_fee DECIMAL(12,2) NOT NULL DEFAULT 0,
+  shipping_subsidy DECIMAL(12,2) NOT NULL DEFAULT 0,
   total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
   recipient_name VARCHAR(120) NOT NULL,
   recipient_phone VARCHAR(25) NOT NULL,
   shipping_address VARCHAR(350) NOT NULL,
   hide_price TINYINT(1) NOT NULL DEFAULT 0,
+  is_gift_for_other TINYINT(1) NOT NULL DEFAULT 0,
+  sender_name VARCHAR(120) DEFAULT '',
+  sender_phone VARCHAR(25) DEFAULT '',
   delivery_hub VARCHAR(80) DEFAULT 'Ho Chi Minh',
   delivery_date VARCHAR(20) DEFAULT NULL,
   delivery_time_slot VARCHAR(40) DEFAULT NULL,
+  delivery_note VARCHAR(300) DEFAULT '',
   carrier_name VARCHAR(80) DEFAULT NULL,
   tracking_code VARCHAR(80) DEFAULT NULL,
   stock_restored TINYINT(1) NOT NULL DEFAULT 0,
+  return_stock_pending TINYINT(1) NOT NULL DEFAULT 0,
   is_simulated TINYINT(1) NOT NULL DEFAULT 0,
   completed_at DATETIME DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -188,7 +200,9 @@ CREATE TABLE IF NOT EXISTS orders (
   INDEX idx_orders_user_created (user_id, created_at),
   INDEX idx_orders_status (status),
   INDEX idx_orders_status_created (status, created_at),
-  INDEX idx_orders_status_completed (status, completed_at)
+  INDEX idx_orders_status_completed (status, completed_at),
+  INDEX idx_orders_refund_status (refund_status),
+  INDEX idx_orders_simulated (is_simulated)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS user_vouchers (
@@ -287,9 +301,9 @@ CREATE TABLE IF NOT EXISTS payments (
   txn_ref VARCHAR(80) NOT NULL UNIQUE,
   provider VARCHAR(40) NOT NULL DEFAULT 'VNPAY',
   amount DECIMAL(12,2) NOT NULL,
-  status ENUM('PENDING', 'SUCCESS', 'FAILED', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
+  status ENUM('PENDING', 'SUCCESS', 'FAILED', 'PENDING_REFUND', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
   provider_txn_no VARCHAR(80) DEFAULT NULL,
-  response_code VARCHAR(20) DEFAULT NULL,
+  response_code VARCHAR(60) DEFAULT NULL,
   raw_payload TEXT DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -313,16 +327,22 @@ CREATE TABLE IF NOT EXISTS reviews (
   user_id INT NOT NULL,
   order_id INT NOT NULL,
   product_id INT NOT NULL,
+  combo_id INT DEFAULT NULL,
   rating TINYINT NOT NULL,
+  packaging_rating TINYINT DEFAULT NULL,
   comment TEXT,
+  image_url VARCHAR(500) DEFAULT '',
   status ENUM('VISIBLE', 'HIDDEN') NOT NULL DEFAULT 'VISIBLE',
   admin_reply TEXT DEFAULT NULL,
+  edit_count TINYINT NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME DEFAULT NULL,
   CONSTRAINT fk_reviews_user FOREIGN KEY (user_id) REFERENCES users(id),
   CONSTRAINT fk_reviews_order FOREIGN KEY (order_id) REFERENCES orders(id),
   CONSTRAINT fk_reviews_product FOREIGN KEY (product_id) REFERENCES products(id),
   CONSTRAINT chk_reviews_rating CHECK (rating BETWEEN 1 AND 5),
-  UNIQUE KEY uq_review_user_order_product (user_id, order_id, product_id)
+  UNIQUE KEY uq_review_user_order_product (user_id, order_id, product_id),
+  INDEX idx_reviews_combo (combo_id)
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS return_requests (
@@ -331,11 +351,17 @@ CREATE TABLE IF NOT EXISTS return_requests (
   user_id INT NOT NULL,
   request_type ENUM('RETURN', 'REFUND', 'COMPLAINT') NOT NULL DEFAULT 'RETURN',
   reason TEXT NOT NULL,
+  faulty_items_json TEXT DEFAULT NULL,
   evidence_url VARCHAR(500) DEFAULT '',
+  bank_name VARCHAR(120) DEFAULT '',
+  bank_account VARCHAR(60) DEFAULT '',
+  bank_holder VARCHAR(120) DEFAULT '',
   status ENUM('PENDING', 'APPROVED', 'REJECTED', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
   refund_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
+  refund_reference VARCHAR(120) DEFAULT '',
   admin_note TEXT DEFAULT NULL,
   restocked TINYINT(1) NOT NULL DEFAULT 0,
+  restocked_items_json TEXT DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT fk_returns_order FOREIGN KEY (order_id) REFERENCES orders(id),
@@ -372,10 +398,10 @@ CREATE TABLE IF NOT EXISTS inventory_logs (
 CREATE TABLE IF NOT EXISTS email_verifications (
   id INT AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(160) NOT NULL,
-  purpose ENUM('REGISTER') NOT NULL DEFAULT 'REGISTER',
-  otp_hash VARCHAR(64) NOT NULL,
-  full_name VARCHAR(120) NOT NULL,
-  password_hash VARCHAR(255) NOT NULL,
+  purpose ENUM('REGISTER', 'RESET_PASSWORD') NOT NULL DEFAULT 'REGISTER',
+  otp_hash VARCHAR(128) NOT NULL,
+  full_name VARCHAR(120) NOT NULL DEFAULT '',
+  password_hash VARCHAR(255) NOT NULL DEFAULT '',
   phone VARCHAR(25) DEFAULT '',
   default_address VARCHAR(300) DEFAULT '',
   attempts INT NOT NULL DEFAULT 0,
@@ -400,4 +426,30 @@ CREATE TABLE IF NOT EXISTS admin_notifications (
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_admin_notif_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
   INDEX idx_admin_notif_read (is_read, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS user_addresses (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  user_id INT NOT NULL,
+  label VARCHAR(60) NOT NULL DEFAULT 'Nhà riêng',
+  recipient_name VARCHAR(120) NOT NULL DEFAULT '',
+  recipient_phone VARCHAR(25) NOT NULL DEFAULT '',
+  province VARCHAR(100) NOT NULL DEFAULT '',
+  district VARCHAR(100) NOT NULL DEFAULT '',
+  street VARCHAR(200) NOT NULL DEFAULT '',
+  is_default TINYINT(1) NOT NULL DEFAULT 0,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_user_addresses_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  INDEX idx_user_addresses_user (user_id, is_default)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS stock_alerts (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  product_id INT NOT NULL,
+  email VARCHAR(160) NOT NULL,
+  notified_at DATETIME DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_stock_alerts_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+  UNIQUE KEY uq_stock_alerts_product_email (product_id, email),
+  INDEX idx_stock_alerts_pending (product_id, notified_at)
 ) ENGINE=InnoDB;

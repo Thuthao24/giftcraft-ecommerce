@@ -1,9 +1,11 @@
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const mysql = require('../backend/node_modules/mysql2/promise');
 const bcrypt = require('../backend/node_modules/bcryptjs');
 const db = require('../backend/src/config/db');
 const env = require('../backend/src/config/env');
+const { runRuntimeMigrations } = require('../backend/src/config/migrate');
 const { ensureProductMetadataColumns, PACKAGING_IMAGES_BY_SKU } = require('./sync_products_master');
 
 const MASTER_DATA_PATH = path.join(__dirname, 'products_master_data.json');
@@ -34,7 +36,7 @@ async function ensureMysqlSchema({ silent = false } = {}) {
   try {
     conn = await mysql.createConnection(baseConnOpts);
     await conn.query(sqlWithCreateDb);
-    if (!silent) console.log(`Verified MySQL database "${dbName}" and all 24 tables from database/schema.sql.`);
+    if (!silent) console.log(`Verified MySQL database "${dbName}" and all 26 tables from database/schema.sql.`);
   } catch (err) {
     if (conn) {
       try { await conn.end(); } catch (_) {}
@@ -43,7 +45,7 @@ async function ensureMysqlSchema({ silent = false } = {}) {
     if (err && (err.code === 'ER_DBACCESS_DENIED_ERROR' || err.code === 'ER_ACCESS_DENIED_ERROR')) {
       conn = await mysql.createConnection({ ...baseConnOpts, database: dbName });
       await conn.query(sqlDirectDb);
-      if (!silent) console.log(`Verified managed MySQL database "${dbName}" and all 24 tables from database/schema.sql.`);
+      if (!silent) console.log(`Verified managed MySQL database "${dbName}" and all 26 tables from database/schema.sql.`);
     } else {
       throw err;
     }
@@ -154,6 +156,7 @@ function resolveSeedAdminPassword() {
 async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simulatedUsersCount = 100 } = {}) {
   await ensureMysqlSchema({ silent });
   db.initDb();
+  await runRuntimeMigrations({ silent });
   await ensureProductMetadataColumns();
   await ensureAuthVerificationSchema();
   await ensureAdminNotificationsSchema();
@@ -222,24 +225,24 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
     });
   }
 
-  // 3. Seed 10 gift boxes (SP061-SP070) for Gift Box Builder
+  // 3. Seed 10 gift boxes (SP061-SP070) for Gift Box Builder (packaging low_stock_threshold = 15)
   const boxIds = [];
   for (const [sku, name, price, maxCap, dims] of BOX_SEEDS) {
     const imgUrl = PACKAGING_IMAGES_BY_SKU[sku] || '/images/boxes/box-m-pink.svg';
     const [res] = await db.query(
-      `INSERT INTO products (sku, category_id, name, description, item_type, cost_price, price, stock, dimensions, capacity_units, max_capacity, recipients, occasions, hobbies, image_url, source_ref, is_active)
-       VALUES (?, ?, ?, ?, 'box', ?, ?, 60, ?, 0, ?, 'Bạn bè,Người yêu,Người thân,Đồng nghiệp', 'Sinh nhật,Valentine,8/3,Kỷ niệm,Giáng sinh', 'Tối giản', ?, 'Bao bì GiftCraft', 1)`,
+      `INSERT INTO products (sku, category_id, name, description, item_type, cost_price, price, stock, low_stock_threshold, dimensions, capacity_units, max_capacity, recipients, occasions, hobbies, image_url, source_ref, is_active)
+       VALUES (?, ?, ?, ?, 'box', ?, ?, 60, 15, ?, 0, ?, 'Bạn bè,Người yêu,Người thân,Đồng nghiệp', 'Sinh nhật,Valentine,8/3,Kỷ niệm,Giáng sinh', 'Tối giản', ?, 'Bao bì GiftCraft', 1)`,
       [sku, catIds['hop-qua'], name, `${name} – sức chứa tối đa ${maxCap} đơn vị quà tặng, chất liệu giấy bồi cứng chống sốc.`, Math.round(price * 0.5), price, dims, maxCap, imgUrl]
     );
     boxIds.push({ id: res.insertId, name, price, maxCap });
   }
 
-  // 4. Seed 10 cards & wraps (SP071-SP080) for Gift Box Builder
+  // 4. Seed 10 cards & wraps (SP071-SP080) for Gift Box Builder (packaging low_stock_threshold = 15)
   for (const [sku, name, itemType, price] of CARD_AND_WRAP_SEEDS) {
     const imgUrl = PACKAGING_IMAGES_BY_SKU[sku] || '/images/accessories/card-minimal.svg';
     await db.query(
-      `INSERT INTO products (sku, category_id, name, description, item_type, cost_price, price, stock, dimensions, capacity_units, max_capacity, image_url, source_ref, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 100, '12x8 cm', 0, 0, ?, 'Phụ kiện GiftCraft', 1)`,
+      `INSERT INTO products (sku, category_id, name, description, item_type, cost_price, price, stock, low_stock_threshold, dimensions, capacity_units, max_capacity, image_url, source_ref, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 100, 15, '12x8 cm', 0, 0, ?, 'Phụ kiện GiftCraft', 1)`,
       [sku, catIds['thiep-phu-kien'], name, `${name} – phụ kiện cá nhân hóa hộp quà GiftCraft.`, itemType, Math.round(price * 0.4), price, imgUrl]
     );
   }
@@ -265,13 +268,17 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
     }
   }
 
+  // FIX-06: secret codes are random outside tests so they can never be guessed from the source code
+  const secretCode = (prefix) =>
+    env.nodeEnv === 'test' ? `${prefix}-TEST` : `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
   // 6. Seed 10 vouchers (CLAIMABLE public wallet vs MANUAL_CODE secret, expired, exhausted)
   const vouchers = [
     ['GIFT10', 'Giảm 10% cho đơn từ 200.000đ (tối đa 50.000đ)', 'CLAIMABLE', 'percent', 10, 50000, 200000, 200, 12, 12, 3, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['WELCOME30K', 'Giảm ngay 30.000đ cho khách mới đơn từ 250.000đ', 'CLAIMABLE', 'fixed', 30000, 30000, 250000, 150, 25, 25, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
-    ['LOVE15', 'Mã bí mật nhập tay: Giảm 15% đơn từ 400.000đ', 'MANUAL_CODE', 'percent', 15, 80000, 400000, 100, 0, 8, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
+    [secretCode('LOVE'), 'Mã bí mật nhập tay: Giảm 15% đơn từ 400.000đ', 'MANUAL_CODE', 'percent', 15, 80000, 400000, 100, 0, 8, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['BOX50K', 'Giảm 50.000đ cho hộp quà từ 500.000đ', 'CLAIMABLE', 'fixed', 50000, 50000, 500000, 80, 5, 5, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
-    ['VIP20', 'Mã bí mật VIP nhập tay: Giảm 20% đơn từ 700.000đ', 'MANUAL_CODE', 'percent', 20, 150000, 700000, 50, 0, 3, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
+    [secretCode('VIP'), 'Mã bí mật VIP nhập tay: Giảm 20% đơn từ 700.000đ', 'MANUAL_CODE', 'percent', 20, 150000, 700000, 50, 0, 3, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['NOEL25K', 'Giảm 25.000đ mùa Giáng sinh đơn từ 180.000đ', 'CLAIMABLE', 'fixed', 25000, 25000, 180000, 120, 10, 10, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['FREEMAX', 'Giảm 20.000đ mọi đơn từ 150.000đ', 'CLAIMABLE', 'fixed', 20000, 20000, 150000, 300, 40, 40, 5, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['SINGLE1', 'Flash Voucher 1 suất duy nhất (Lưu & Dùng)', 'CLAIMABLE', 'fixed', 15000, 15000, 100000, 1, 0, 0, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],

@@ -9,6 +9,7 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "sync:products": "npm --prefix backend run sync:products",
     "seed": "npm --prefix backend run seed",
+    "cleanup:sim": "node database/cleanup_simulated_data.js",
     "test": "npm --prefix backend test",
     "build": "npm --prefix frontend run build",
     "check:prod": "node scripts/verify_prod_readiness.js"

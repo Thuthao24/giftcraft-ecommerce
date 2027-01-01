@@ -41,6 +41,7 @@ function createSqliteSchema(db) {
       cost_price REAL NOT NULL DEFAULT 0 CHECK (cost_price >= 0),
       price REAL NOT NULL CHECK (price >= 0),
       stock INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+      low_stock_threshold INTEGER NOT NULL DEFAULT 5,
       dimensions TEXT DEFAULT '',
       material TEXT DEFAULT '',
       color TEXT DEFAULT '',
@@ -52,6 +53,7 @@ function createSqliteSchema(db) {
       occasions TEXT DEFAULT '',
       hobbies TEXT DEFAULT '',
       image_url TEXT DEFAULT '',
+      gallery_images_json TEXT DEFAULT NULL,
       source_ref TEXT DEFAULT '',
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT DEFAULT (datetime('now')),
@@ -102,6 +104,7 @@ function createSqliteSchema(db) {
       zone TEXT NOT NULL DEFAULT 'all',
       fee REAL NOT NULL DEFAULT 0 CHECK (fee >= 0),
       free_shipping_threshold REAL NOT NULL DEFAULT 500000 CHECK (free_shipping_threshold >= 0),
+      max_freeship_discount REAL DEFAULT NULL,
       estimated_days TEXT DEFAULT '2-3 ngày',
       is_active INTEGER NOT NULL DEFAULT 1
     );
@@ -129,6 +132,9 @@ function createSqliteSchema(db) {
       status TEXT NOT NULL DEFAULT 'PENDING_CONFIRMATION',
       payment_method TEXT NOT NULL DEFAULT 'COD',
       payment_status TEXT NOT NULL DEFAULT 'UNPAID',
+      refund_status TEXT NOT NULL DEFAULT 'NONE',
+      refund_amount_actual REAL NOT NULL DEFAULT 0,
+      refund_reference TEXT DEFAULT '',
       voucher_id INTEGER DEFAULT NULL REFERENCES vouchers(id),
       voucher_code TEXT DEFAULT NULL,
       shipping_method_id INTEGER DEFAULT NULL REFERENCES shipping_methods(id),
@@ -136,17 +142,23 @@ function createSqliteSchema(db) {
       subtotal REAL NOT NULL DEFAULT 0,
       discount_amount REAL NOT NULL DEFAULT 0,
       shipping_fee REAL NOT NULL DEFAULT 0,
+      shipping_subsidy REAL NOT NULL DEFAULT 0,
       total_amount REAL NOT NULL DEFAULT 0,
       recipient_name TEXT NOT NULL,
       recipient_phone TEXT NOT NULL,
       shipping_address TEXT NOT NULL,
       hide_price INTEGER NOT NULL DEFAULT 0,
+      is_gift_for_other INTEGER NOT NULL DEFAULT 0,
+      sender_name TEXT DEFAULT '',
+      sender_phone TEXT DEFAULT '',
       delivery_hub TEXT DEFAULT 'Ho Chi Minh',
       delivery_date TEXT DEFAULT NULL,
       delivery_time_slot TEXT DEFAULT NULL,
+      delivery_note TEXT DEFAULT '',
       carrier_name TEXT DEFAULT NULL,
       tracking_code TEXT DEFAULT NULL,
       stock_restored INTEGER NOT NULL DEFAULT 0,
+      return_stock_pending INTEGER NOT NULL DEFAULT 0,
       is_simulated INTEGER NOT NULL DEFAULT 0,
       completed_at TEXT DEFAULT NULL,
       created_at TEXT DEFAULT (datetime('now')),
@@ -247,11 +259,16 @@ function createSqliteSchema(db) {
       user_id INTEGER NOT NULL REFERENCES users(id),
       order_id INTEGER NOT NULL REFERENCES orders(id),
       product_id INTEGER NOT NULL REFERENCES products(id),
+      combo_id INTEGER DEFAULT NULL,
       rating INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
+      packaging_rating INTEGER DEFAULT NULL,
       comment TEXT DEFAULT '',
+      image_url TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'VISIBLE',
       admin_reply TEXT DEFAULT NULL,
+      edit_count INTEGER NOT NULL DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT NULL,
       UNIQUE(user_id, order_id, product_id)
     );
     CREATE TABLE IF NOT EXISTS return_requests (
@@ -260,11 +277,17 @@ function createSqliteSchema(db) {
       user_id INTEGER NOT NULL REFERENCES users(id),
       request_type TEXT NOT NULL DEFAULT 'RETURN',
       reason TEXT NOT NULL,
+      faulty_items_json TEXT DEFAULT NULL,
       evidence_url TEXT DEFAULT '',
+      bank_name TEXT DEFAULT '',
+      bank_account TEXT DEFAULT '',
+      bank_holder TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'PENDING',
       refund_amount REAL NOT NULL DEFAULT 0,
+      refund_reference TEXT DEFAULT '',
       admin_note TEXT DEFAULT NULL,
       restocked INTEGER NOT NULL DEFAULT 0,
+      restocked_items_json TEXT DEFAULT NULL,
       created_at TEXT DEFAULT (datetime('now')),
       updated_at TEXT DEFAULT (datetime('now'))
     );
@@ -292,8 +315,8 @@ function createSqliteSchema(db) {
       email TEXT NOT NULL,
       purpose TEXT NOT NULL DEFAULT 'REGISTER',
       otp_hash TEXT NOT NULL,
-      full_name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
+      full_name TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL DEFAULT '',
       phone TEXT DEFAULT '',
       default_address TEXT DEFAULT '',
       attempts INTEGER NOT NULL DEFAULT 0,
@@ -313,6 +336,26 @@ function createSqliteSchema(db) {
       total_amount REAL NOT NULL DEFAULT 0,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS user_addresses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      label TEXT NOT NULL DEFAULT 'Nhà riêng',
+      recipient_name TEXT NOT NULL DEFAULT '',
+      recipient_phone TEXT NOT NULL DEFAULT '',
+      province TEXT NOT NULL DEFAULT '',
+      district TEXT NOT NULL DEFAULT '',
+      street TEXT NOT NULL DEFAULT '',
+      is_default INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS stock_alerts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      notified_at TEXT DEFAULT NULL,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(product_id, email)
     );
   `);
 }
@@ -367,6 +410,11 @@ function initDb() {
       timezone: 'Z',
       allowPublicKeyRetrieval: true,
       ...(env.db.ssl ? { ssl: { rejectUnauthorized: env.db.sslRejectUnauthorized } } : {}),
+    });
+    // NOW()/CURRENT_TIMESTAMP must match `timezone: 'Z'` above; otherwise a server running in VN time
+    // reports created_at 7h in the future and the 15-minute VNPay expiry never fires.
+    mysqlPool.on('connection', (conn) => {
+      conn.query("SET time_zone = '+00:00'");
     });
     logger.info('MySQL connection pool initialized', {
       host: env.db.host,
