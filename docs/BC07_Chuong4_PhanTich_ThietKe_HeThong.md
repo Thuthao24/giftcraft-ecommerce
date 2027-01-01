@@ -40,6 +40,9 @@ Hệ thống được thiết kế đáp ứng trọn vẹn 24 chức năng nghi
 ## 4.3. Sơ đồ Use Case và đặc tả chức năng
 
 ### 4.3.1. Tổng quan sơ đồ Use Case
+
+![Sơ đồ Use Case hệ thống GiftCraft](images/UseCase_GiftCraft.png)
+
 Sơ đồ Use Case của hệ thống GiftCraft được chia làm hai phân hệ lớn tương ứng với các nhóm tác nhân:
 - **Phân hệ Khách hàng (Guest & Customer):** Gồm nhóm Use Case tài khoản (Đăng ký OTP, Đăng nhập, Quản lý hồ sơ), nhóm khám phá sản phẩm (Xem danh mục, Tìm kiếm & lọc, Xem chi tiết), nhóm cá nhân hóa cốt lõi (**Tự thiết kế hộp quà**, **Gợi ý quà tặng theo quy tắc**, Xem Combo), và nhóm mua sắm (Quản lý giỏ hàng, Lưu/áp Voucher, Đặt hàng, Thanh toán VNPay/COD, Theo dõi/hủy đơn, Đánh giá & Đổi trả).
 - **Phân hệ Quản trị viên (Admin):** Gồm Dashboard thống kê & xuất CSV, Quản lý sản phẩm/danh mục/tồn kho, Quản lý Combo, Quản lý đơn hàng & vận đơn, Quản lý Voucher, Quản lý vận chuyển, Quản lý quy tắc gợi ý, Quản lý đánh giá & đổi trả, và Quản lý khách hàng (CRM).
