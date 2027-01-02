@@ -6,8 +6,16 @@
   html,
   body {
     font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
+  }
+  /* Only on html: a scrolling body would stop the sticky header from sticking */
+  html {
+    overflow-x: hidden;
+    scroll-padding-top: 7rem;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #64748b;
   }
 }
 
@@ -19,19 +27,38 @@
   scrollbar-width: none;
 }
 
+/* Inputs drop the browser outline, so keyboard focus always gets this ring instead */
+input:focus-visible:where(:not([type='checkbox']):not([type='radio'])),
+select:focus-visible,
+textarea:focus-visible {
+  border-color: #e11d48;
+  box-shadow: 0 0 0 3px #fda4af;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* Admin tables are dense on desktop; on phones and tablets every control stays easy to tap */
 @media (max-width: 1023px) {
-  .gc-admin button,
-  .gc-admin select,
-  .gc-admin input:not([type='checkbox']):not([type='radio']) {
+  :is(.gc-admin, .gc-modal) button,
+  :is(.gc-admin, .gc-modal) select,
+  :is(.gc-admin, .gc-modal) input:not([type='checkbox']):not([type='radio']) {
     min-height: 44px;
   }
-  .gc-admin select,
-  .gc-admin textarea,
-  .gc-admin input:not([type='checkbox']):not([type='radio']) {
+  :is(.gc-admin, .gc-modal) select,
+  :is(.gc-admin, .gc-modal) textarea,
+  :is(.gc-admin, .gc-modal) input:not([type='checkbox']):not([type='radio']) {
     font-size: 16px;
   }
-  .gc-admin input[type='checkbox'] {
+  :is(.gc-admin, .gc-modal) input[type='checkbox'] {
     width: 1.5rem;
     height: 1.5rem;
   }

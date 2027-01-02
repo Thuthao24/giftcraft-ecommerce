@@ -411,7 +411,7 @@ export default function CartCheckoutPage() {
           {user && <VoucherPanel voucher={voucher} />}
         </div>
 
-        <div className="min-w-0 lg:col-span-5 lg:sticky lg:top-24 lg:max-h-[calc(100vh-7rem)] lg:overflow-y-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
+        <div className="min-w-0 lg:col-span-5 lg:sticky lg:top-28 lg:max-h-[calc(100vh-12.5rem)] lg:overflow-y-auto bg-white rounded-2xl border border-slate-200 p-4 sm:p-5">
           {!user ? (
             <div className="space-y-4">
               {summary}

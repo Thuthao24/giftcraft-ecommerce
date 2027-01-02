@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, BellRing, Gift, ShoppingBag, ZoomIn } from 'lucide-react';
+import { AlertCircle, BellRing, Gift, ShoppingBag, ZoomIn } from 'lucide-react';
 import api, { formatVND } from '../api/client';
+import Breadcrumb from '../components/Breadcrumb';
 import Commitments from '../components/Commitments';
 import Modal from '../components/Modal';
 import ProductCard, { WishlistButton } from '../components/ProductCard';
@@ -144,9 +145,14 @@ export default function ProductDetailPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <Link to="/products" className="inline-flex items-center gap-1 min-h-[44px] text-sm text-slate-500 hover:text-brand-600 mb-2">
-        <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Tất cả quà tặng
-      </Link>
+      <Breadcrumb
+        items={[
+          { label: 'Trang chủ', to: '/' },
+          { label: 'Quà tặng', to: '/products' },
+          ...(product.category_slug ? [{ label: product.category_name, to: `/products?category=${product.category_slug}` }] : []),
+        ]}
+        current={product.name}
+      />
 
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 grid md:grid-cols-2 gap-6 sm:gap-8">
         <div className="min-w-0">

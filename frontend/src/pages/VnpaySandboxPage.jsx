@@ -371,10 +371,11 @@ export default function VnpaySandboxPage() {
 
           <div className="space-y-3 text-sm">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+              <label htmlFor="vnpay-bank" className="text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
                 <Building2 className="w-3.5 h-3.5" aria-hidden="true" /> Ngân hàng thanh toán
               </label>
               <select
+                id="vnpay-bank"
                 value={bankCode}
                 disabled={isExpired}
                 onChange={(e) => setBankCode(e.target.value)}
@@ -389,8 +390,9 @@ export default function VnpaySandboxPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Số thẻ</label>
+              <label htmlFor="vnpay-card" className="block text-xs font-semibold text-slate-600 mb-1">Số thẻ</label>
               <input
+                id="vnpay-card"
                 value={cardNumber}
                 disabled={isExpired}
                 onChange={(e) => setCardNumber(e.target.value)}
@@ -400,8 +402,9 @@ export default function VnpaySandboxPage() {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Tên chủ thẻ (không dấu)</label>
+                <label htmlFor="vnpay-holder" className="block text-xs font-semibold text-slate-600 mb-1">Tên chủ thẻ (không dấu)</label>
                 <input
+                  id="vnpay-holder"
                   value={cardHolder}
                   disabled={isExpired}
                   onChange={(e) => setCardHolder(e.target.value.toUpperCase())}
@@ -409,8 +412,9 @@ export default function VnpaySandboxPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Ngày phát hành (MM/YY)</label>
+                <label htmlFor="vnpay-issue" className="block text-xs font-semibold text-slate-600 mb-1">Ngày phát hành (MM/YY)</label>
                 <input
+                  id="vnpay-issue"
                   value={issueDate}
                   disabled={isExpired}
                   onChange={(e) => setIssueDate(e.target.value)}
@@ -420,8 +424,10 @@ export default function VnpaySandboxPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Mã OTP xác thực ngân hàng</label>
+              <label htmlFor="vnpay-otp" className="block text-xs font-semibold text-slate-600 mb-1">Mã OTP xác thực ngân hàng</label>
               <input
+                id="vnpay-otp"
+                inputMode="numeric"
                 value={otpCode}
                 disabled={isExpired}
                 onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
@@ -432,7 +438,7 @@ export default function VnpaySandboxPage() {
           </div>
 
           {error && (
-            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
+            <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 font-medium">
               {error}
             </div>
           )}

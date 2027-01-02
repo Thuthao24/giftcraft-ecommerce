@@ -1,5 +1,5 @@
 import React from 'react';
-import { Gift, Sparkles, Mail, X, Plus, Minus, Package } from 'lucide-react';
+import { Gift, Ribbon, Sparkles, Mail, X, Plus, Minus, Package } from 'lucide-react';
 import ProductImage from './ProductImage';
 import { formatVND } from '../api/client';
 
@@ -168,7 +168,7 @@ export default function GiftBoxVisualPreview({
             </div>
             {wrapObj && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/90 border border-rose-200 text-[10px] font-semibold text-brand-700 shadow-sm">
-                🎀 {wrapObj.name.replace(/^Gói\s+/i, '').slice(0, 22)}
+                <Ribbon className="w-3 h-3 shrink-0" aria-hidden="true" /> {wrapObj.name.replace(/^Gói\s+/i, '').slice(0, 22)}
               </span>
             )}
           </div>
@@ -191,7 +191,7 @@ export default function GiftBoxVisualPreview({
                   ? 'grid-cols-2'
                   : selectedGiftEntries.length <= 4
                     ? 'grid-cols-2 sm:grid-cols-2'
-                    : 'grid-cols-3'
+                    : 'grid-cols-2 sm:grid-cols-3'
               }`}
             >
               {selectedGiftEntries.map(({ gift, qty }, idx) => (
@@ -204,7 +204,7 @@ export default function GiftBoxVisualPreview({
                     type="button"
                     aria-label={`Bỏ ${gift.name} khỏi hộp`}
                     onClick={() => onRemoveItem(gift.id)}
-                    className="absolute -top-2 -right-2 z-20 w-6 h-6 rounded-full bg-slate-900/85 text-white flex items-center justify-center shadow hover:bg-red-600 transition"
+                    className="absolute -top-2 -right-2 z-20 w-7 h-7 before:absolute before:-inset-2 before:content-[''] rounded-full bg-slate-900/85 text-white flex items-center justify-center shadow hover:bg-red-600 transition"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -226,27 +226,28 @@ export default function GiftBoxVisualPreview({
                     <div className="text-[11px] font-semibold text-slate-800 line-clamp-1" title={gift.name}>
                       {gift.name}
                     </div>
-                    <div className="flex items-center justify-between gap-1 mt-1">
-                      <span className="text-[10px] font-bold text-brand-700">
+                    <div className="mt-1">
+                      <span className="block text-[11px] font-bold text-brand-700 tabular-nums">
                         {formatVND(Number(gift.price) * qty)}
                       </span>
-                      <div className="inline-flex items-center gap-0.5 bg-slate-100 rounded-md p-0.5">
+                      <div className="mt-1 flex items-center justify-between bg-slate-100 rounded-lg p-0.5">
                         <button
                           type="button"
                           aria-label={`Giảm ${gift.name}`}
                           onClick={() => onChangeQty(gift, -1)}
-                          className="w-5 h-5 rounded flex items-center justify-center hover:bg-white text-slate-700"
+                          className="w-11 h-11 lg:w-8 lg:h-8 rounded-md flex items-center justify-center hover:bg-white text-slate-700"
                         >
-                          <Minus className="w-3 h-3" />
+                          <Minus className="w-4 h-4" aria-hidden="true" />
                         </button>
+                        <span className="text-xs font-bold text-slate-800 tabular-nums">{qty}</span>
                         <button
                           type="button"
                           aria-label={`Tăng ${gift.name}`}
                           disabled={qty >= Number(gift.stock) || Number(gift.capacity_units) > remaining}
                           onClick={() => onChangeQty(gift, 1)}
-                          className="w-5 h-5 rounded flex items-center justify-center hover:bg-white text-brand-700 disabled:opacity-30"
+                          className="w-11 h-11 lg:w-8 lg:h-8 rounded-md flex items-center justify-center hover:bg-white text-brand-700 disabled:opacity-30"
                         >
-                          <Plus className="w-3 h-3" />
+                          <Plus className="w-4 h-4" aria-hidden="true" />
                         </button>
                       </div>
                     </div>

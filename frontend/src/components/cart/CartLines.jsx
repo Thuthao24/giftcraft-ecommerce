@@ -110,7 +110,7 @@ function CartLine({ entry, selected, onToggle, conflict }) {
                     type="button"
                     aria-label={`Bỏ ${u.name} khỏi ${name}`}
                     onClick={() => removeComboUpgrade(id, u.id)}
-                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-400 hover:text-red-600 shrink-0"
+                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-slate-500 hover:text-red-600 shrink-0"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -127,7 +127,7 @@ function CartLine({ entry, selected, onToggle, conflict }) {
           type="button"
           aria-label={`Xóa ${name} khỏi giỏ`}
           onClick={() => removeLine(kind, id)}
-          className="min-w-[44px] min-h-[44px] -mt-1 -mr-1 inline-flex items-center justify-center text-slate-400 hover:text-red-600 shrink-0"
+          className="min-w-[44px] min-h-[44px] -mt-1 -mr-1 inline-flex items-center justify-center text-slate-500 hover:text-red-600 shrink-0"
         >
           <Trash2 className="w-4 h-4" aria-hidden="true" />
         </button>

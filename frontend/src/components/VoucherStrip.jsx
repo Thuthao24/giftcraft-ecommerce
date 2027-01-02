@@ -23,6 +23,7 @@ export default function VoucherStrip() {
   const [upcoming, setUpcoming] = useState([]);
   const [savedIds, setSavedIds] = useState(() => new Set());
   const [busyId, setBusyId] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     api
@@ -31,7 +32,8 @@ export default function VoucherStrip() {
         setActive(r.data.active || []);
         setUpcoming(r.data.upcoming || []);
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -57,7 +59,7 @@ export default function VoucherStrip() {
   };
 
   const vouchers = [...active, ...upcoming];
-  if (!vouchers.length) return null;
+  if (!loading && !vouchers.length) return null;
 
   return (
     <section aria-label="Mã giảm giá" className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 sm:pb-12">
@@ -65,6 +67,10 @@ export default function VoucherStrip() {
         <Ticket className="w-5 h-5 text-brand-600" aria-hidden="true" /> Lưu mã, giảm thêm
       </h2>
       <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+        {loading &&
+          Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="w-[280px] h-[102px] shrink-0 rounded-xl border border-slate-200 bg-white animate-pulse" />
+          ))}
         {vouchers.map((v) => {
           const isUpcoming = v.computed_status === 'UPCOMING';
           const saved = savedIds.has(v.id);

@@ -35,7 +35,7 @@ export function ProductCardSkeleton() {
   return (
     <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden animate-pulse">
       <div className="aspect-square bg-slate-100" />
-      <div className="p-3.5 space-y-2">
+      <div className="p-3.5 space-y-2 h-[182px] sm:h-[200px]">
         <div className="h-3 bg-slate-100 rounded w-1/2" />
         <div className="h-4 bg-slate-100 rounded w-5/6" />
         <div className="h-8 bg-slate-100 rounded w-full mt-3" />

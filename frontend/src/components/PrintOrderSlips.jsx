@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X, EyeOff, Package, Truck, Gift, AlertTriangle, CheckSquare } from 'lucide-react';
 import { formatVND } from '../api/client';
 import STORE_CONTACT from '../config/storeContact';
 import { formatHubLabel, formatDateTimeVN, getOrderStatusMeta } from '../utils/labels';
 import { comboTitle } from '../utils/restock';
+import { isTopLayer, pushLayer } from './modalStack';
 
 function formatDeliveryDate(dateStr) {
   if (!dateStr) return 'Chưa hẹn ngày';
@@ -32,18 +33,25 @@ export default function PrintOrderSlips({
 }) {
   const [mode, setMode] = useState(initialMode === 'delivery' ? 'delivery' : 'packing');
   const [paperSize, setPaperSize] = useState('A5');
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     setMode(initialMode === 'delivery' ? 'delivery' : 'packing');
   }, [initialMode]);
 
   useEffect(() => {
+    const layer = {};
+    const removeLayer = pushLayer(layer);
     const onKeyDown = (e) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key === 'Escape' && isTopLayer(layer)) closeRef.current?.();
     };
     document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      removeLayer();
+    };
+  }, []);
 
   if (!orders || orders.length === 0) return null;
 

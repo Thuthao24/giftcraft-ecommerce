@@ -515,7 +515,7 @@ export default function PolicyPage() {
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 items-start">
         {/* Desktop Sticky Policy Navigation */}
-        <aside className="hidden lg:block lg:col-span-1 lg:sticky lg:top-24 bg-white rounded-2xl border border-slate-200 p-3 space-y-1">
+        <aside className="hidden lg:block lg:col-span-1 lg:sticky lg:top-28 bg-white rounded-2xl border border-slate-200 p-3 space-y-1">
           <div className="px-3 py-2 text-xs font-bold uppercase tracking-wider text-slate-500">
             7 Chính sách GiftCraft
           </div>

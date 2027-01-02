@@ -2,18 +2,17 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
-  CreditCard,
   Gift,
   Loader2,
   Package,
   Printer,
   RefreshCw,
   Search,
-  Truck,
   X,
 } from 'lucide-react';
 import api, { formatVND } from '../../api/client';
 import PrintOrderSlips from '../PrintOrderSlips';
+import Modal from '../Modal';
 import ReasonDialog from '../ReasonDialog';
 import {
   ORDER_STATUS_META,
@@ -359,13 +358,12 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
     <>
       {/* MODAL: ORDER DETAIL */}
       {(orderDetail || orderDetailLoading) && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Chi tiết đơn hàng"
+        <Modal
+          title={orderDetail ? `Đơn ${orderDetail.order_code}` : 'Chi tiết đơn hàng'}
+          size="lg"
+          onClose={closeOrderDetail}
         >
-          <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 text-xs shadow-xl border border-slate-200">
+          <div className="space-y-4 text-xs">
             {orderDetailLoading && !orderDetail ? (
               <div className="py-12 flex items-center justify-center gap-2 text-slate-600">
                 <Loader2 className="w-5 h-5 animate-spin text-brand-600" /> Đang tải chi tiết đơn hàng...
@@ -376,9 +374,6 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                   <div className="flex flex-wrap justify-between items-start gap-2 border-b border-slate-200 pb-3">
                     <div className="space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="text-base sm:text-lg font-extrabold text-slate-900 font-mono">
-                          Đơn {orderDetail.order_code}
-                        </h3>
                         <span className={`px-2.5 py-0.5 rounded-full border text-[11px] font-semibold ${getOrderStatusMeta(orderDetail.status).badge}`}>
                           {getOrderStatusMeta(orderDetail.status).label}
                         </span>
@@ -409,14 +404,6 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                       >
                         <Printer className="w-3.5 h-3.5" aria-hidden="true" />
                         In Phiếu giao hàng{Number(orderDetail.hide_price) === 1 ? ' (Ẩn giá)' : ''}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Đóng chi tiết đơn"
-                        onClick={closeOrderDetail}
-                        className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
-                      >
-                        <X className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -732,32 +719,19 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
               )
             )}
           </div>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL: PER-ORDER SHIPPING */}
       {shippingModalOrder && (
-        <div
-          className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Bàn giao đơn vị vận chuyển"
+        <Modal
+          title={`Bàn giao ĐVVC: ${shippingModalOrder.order_code}`}
+          size="sm"
+          onClose={() => setShippingModalOrder(null)}
+          busy={submitting}
         >
-          <form onSubmit={submitShippingModal} className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-                  <Truck className="w-4 h-4 text-indigo-600" aria-hidden="true" />
-                  Bàn giao ĐVVC — {shippingModalOrder.order_code}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Nhập thông tin vận đơn thực tế riêng cho đơn hàng này.
-                </p>
-              </div>
-              <button type="button" aria-label="Đóng" onClick={() => setShippingModalOrder(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <form onSubmit={submitShippingModal} className="space-y-4 text-xs">
+            <p className="text-slate-500">Nhập thông tin vận đơn thực tế riêng cho đơn hàng này.</p>
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
               <div><strong>Người nhận:</strong> {shippingModalOrder.recipient_name} ({shippingModalOrder.recipient_phone})</div>
@@ -839,7 +813,7 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {orderDialog?.kind === 'redeliver' && <RedeliverDialog order={orderDialog.order} onClose={() => setOrderDialog(null)} onSaved={afterOrderSaved} />}
@@ -864,34 +838,23 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
 
       {/* MODAL: CONFIRM RETURN RECEIPT */}
       {returnReceiptModal && (
-        <div
-          className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Xác nhận nhận hàng hoàn và kiểm kho"
+        <Modal
+          title={`Nhận hàng hoàn & kiểm kho: ${returnReceiptModal.order.order_code}`}
+          size="md"
+          onClose={() => setReturnReceiptModal(null)}
+          busy={submitting}
         >
-          <form onSubmit={submitReturnReceipt} className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Nhận hàng hoàn &amp; Kiểm kho — {returnReceiptModal.order.order_code}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Tích chọn những món còn nguyên vẹn để nhập lại kho; bỏ tích món hỏng/móp/hoa héo.
-                </p>
-              </div>
-              <button type="button" aria-label="Đóng" onClick={() => setReturnReceiptModal(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <form onSubmit={submitReturnReceipt} className="space-y-4 text-xs">
+            <p className="text-slate-500">Tích chọn những món còn nguyên vẹn để nhập lại kho; bỏ tích món hỏng/móp/hoa héo.</p>
 
             <RestockChecklist items={returnReceiptModal.items} onChange={(items) => setReturnReceiptModal((prev) => ({ ...prev, items }))} />
 
             <div>
-              <label className="block font-semibold text-slate-700 mb-1">
+              <label htmlFor="return-receipt-note" className="block font-semibold text-slate-700 mb-1">
                 Ghi chú tình trạng kiện hoàn / món hư hỏng
               </label>
               <textarea
+                id="return-receipt-note"
                 rows={2}
                 value={returnReceiptNote}
                 onChange={(e) => setReturnReceiptNote(e.target.value)}
@@ -918,32 +881,19 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL: COMPLETE VNPAY REFUND */}
       {refundModalOrder && (
-        <div
-          className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Xác nhận đã hoàn tiền VNPay"
+        <Modal
+          title={`Xác nhận đã hoàn tiền: ${refundModalOrder.order_code}`}
+          size="sm"
+          onClose={() => setRefundModalOrder(null)}
+          busy={submitting}
         >
-          <form onSubmit={submitCompleteRefund} className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-1.5">
-                  <CreditCard className="w-4 h-4 text-red-600" aria-hidden="true" />
-                  Xác nhận đã hoàn tiền — {refundModalOrder.order_code}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Ghi nhận số tiền thực hoàn và mã giao dịch chuyển khoản / hoàn VNPay.
-                </p>
-              </div>
-              <button type="button" aria-label="Đóng" onClick={() => setRefundModalOrder(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <form onSubmit={submitCompleteRefund} className="space-y-4 text-xs">
+            <p className="text-slate-500">Ghi nhận số tiền thực hoàn và mã giao dịch chuyển khoản / hoàn VNPay.</p>
 
             <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-900 space-y-1">
               <div><strong>Khách hàng:</strong> {refundModalOrder.customer_name || refundModalOrder.recipient_name} ({refundModalOrder.recipient_phone})</div>
@@ -959,8 +909,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
 
             <div className="space-y-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Số tiền thực hoàn (VNĐ) *</label>
+                <label htmlFor="refund-amount" className="block font-semibold text-slate-700 mb-1">Số tiền thực hoàn (VNĐ) *</label>
                 <input
+                  id="refund-amount"
                   required
                   type="number"
                   min={1}
@@ -971,8 +922,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Mã giao dịch chuyển khoản / VNPay *</label>
+                <label htmlFor="refund-reference" className="block font-semibold text-slate-700 mb-1">Mã giao dịch chuyển khoản / VNPay *</label>
                 <input
+                  id="refund-reference"
                   required
                   value={refundReference}
                   onChange={(e) => setRefundReference(e.target.value)}
@@ -981,8 +933,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Ghi chú hoàn tiền (tùy chọn)</label>
+                <label htmlFor="refund-note" className="block font-semibold text-slate-700 mb-1">Ghi chú hoàn tiền (tùy chọn)</label>
                 <textarea
+                  id="refund-note"
                   rows={2}
                   value={refundNote}
                   onChange={(e) => setRefundNote(e.target.value)}
@@ -1010,31 +963,19 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {/* MODAL: RETURNS STEP 2 ITEM-LEVEL RESTOCK & REFUND */}
       {returnProcessModal && (
-        <div
-          className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Hoàn tiền và kiểm kho hàng đổi trả"
+        <Modal
+          title={`Hoàn tiền & nhập kho: ${returnProcessModal.ret.order_code}`}
+          size="md"
+          onClose={() => setReturnProcessModal(null)}
+          busy={submitting}
         >
-          <form onSubmit={submitReturnRefundModal} className="bg-white rounded-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
-            <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900">
-                  Hoàn tiền &amp; Nhập kho từng món — Đơn {returnProcessModal.ret.order_code}
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Chọn các món còn nguyên vẹn để nhập lại tồn kho và nhập số tiền thực hoàn.
-                </p>
-              </div>
-              <button type="button" aria-label="Đóng" onClick={() => setReturnProcessModal(null)} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
+          <form onSubmit={submitReturnRefundModal} className="space-y-4 text-xs">
+            <p className="text-slate-500">Chọn các món còn nguyên vẹn để nhập lại tồn kho và nhập số tiền thực hoàn.</p>
 
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
               <div><strong>Khách hàng:</strong> {returnProcessModal.ret.full_name} · Lý do: {returnProcessModal.ret.reason}</div>
@@ -1064,8 +1005,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Số tiền hoàn thực tế (VNĐ) *</label>
+                <label htmlFor="return-refund-amount" className="block font-semibold text-slate-700 mb-1">Số tiền hoàn thực tế (VNĐ) *</label>
                 <input
+                  id="return-refund-amount"
                   required
                   type="number"
                   min={1}
@@ -1076,8 +1018,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                 />
               </div>
               <div>
-                <label className="block font-semibold text-slate-700 mb-1">Mã giao dịch hoàn tiền (tùy chọn)</label>
+                <label htmlFor="return-refund-reference" className="block font-semibold text-slate-700 mb-1">Mã giao dịch hoàn tiền (tùy chọn)</label>
                 <input
+                  id="return-refund-reference"
                   value={returnRefundRef}
                   onChange={(e) => setReturnRefundRef(e.target.value)}
                   placeholder="VD: FT270101..."
@@ -1085,8 +1028,9 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className="block font-semibold text-slate-700 mb-1">Ghi chú xử lý *</label>
+                <label htmlFor="return-admin-note" className="block font-semibold text-slate-700 mb-1">Ghi chú xử lý *</label>
                 <input
+                  id="return-admin-note"
                   required
                   value={returnAdminNote}
                   onChange={(e) => setReturnAdminNote(e.target.value)}
@@ -1114,7 +1058,7 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {/* PRINT SLIPS PORTAL */}
@@ -1338,7 +1282,7 @@ export default function OrdersTab({
                   setOrderSearchQuery('');
                   setOrderPage(1);
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-700"
               >
                 <X className="w-3.5 h-3.5" />
               </button>

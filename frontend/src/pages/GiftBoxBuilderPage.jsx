@@ -634,6 +634,7 @@ export default function GiftBoxBuilderPage() {
         <div className="mb-5 bg-white rounded-2xl border border-rose-200 shadow-sm overflow-hidden">
           <button
             type="button"
+            aria-expanded={mobilePreviewExpanded}
             onClick={() => setMobilePreviewExpanded((v) => !v)}
             className="w-full px-4 py-3 flex items-center justify-between gap-2 bg-rose-50/70 border-b border-rose-100 text-left"
           >
@@ -691,7 +692,7 @@ export default function GiftBoxBuilderPage() {
               </h2>
               <span className="text-xs text-slate-500 shrink-0">Chọn size phù hợp</span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-2 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3">
               {options.boxes.map((b) => {
                 const active = selectedBox?.id === b.id;
                 const outOfStock = Number(b.stock) < 1;
@@ -1046,7 +1047,7 @@ export default function GiftBoxBuilderPage() {
                     ? 'Nhập lời chúc ngắn gọn (tối đa 100 ký tự)...'
                     : 'Chọn một mẫu thiệp để viết lời chúc'
                 }
-                className="w-full px-3.5 py-2.5 rounded-xl border border-rose-200 bg-white text-base sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-rose-200 bg-white text-base sm:text-sm text-slate-900 focus:outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 disabled:bg-slate-100 disabled:border-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition-colors"
               />
               <div className="mt-2.5 flex flex-wrap gap-1.5">
                 {CARD_TEMPLATES.map((tpl) => (
@@ -1127,7 +1128,8 @@ export default function GiftBoxBuilderPage() {
         </div>
 
         {/* Right: Desktop Sticky Visual Preview + Price Breakdown + CTA */}
-        <aside className="min-w-0 lg:col-span-5 lg:sticky lg:top-20 space-y-4">
+        {/* The height leaves room for the floating support button under the panel */}
+        <aside className="min-w-0 lg:col-span-5 lg:sticky lg:top-28 lg:max-h-[calc(100vh-12.5rem)] lg:overflow-y-auto space-y-4">
           <div className="min-w-0 bg-white rounded-2xl border border-rose-200 p-4 sm:p-5 shadow-sm space-y-4">
             {/* Desktop visual box preview (mounted ONLY on >= lg to prevent duplicate hidden lazy images) */}
             {isDesktopLg && (

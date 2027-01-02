@@ -8,10 +8,10 @@ import {
   PackagePlus,
   Pencil,
   Plus,
-  X,
 } from 'lucide-react';
 import api, { formatVND } from '../../api/client';
 import { formatDateTimeVN, getItemTypeMeta } from '../../utils/labels';
+import Modal from '../Modal';
 import ProductImage from '../ProductImage';
 import { Button, Empty, Field, Pager, useSubmitOnce } from './ui';
 
@@ -72,22 +72,9 @@ export function StockAdjustmentModal({ product, onClose, runAction, onError }) {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Điều chỉnh tồn kho"
-    >
-      <form onSubmit={submitStockAdjustment} className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200">
-        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900">Điều chỉnh tồn kho</h3>
-            <p className="text-xs text-slate-500 mt-0.5">Mọi thao tác nhập/xuất đều lưu vào lịch sử kho.</p>
-          </div>
-          <button type="button" aria-label="Đóng" disabled={submitting} onClick={onClose} className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 disabled:opacity-50">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <Modal title="Điều chỉnh tồn kho" size="sm" onClose={onClose} busy={submitting}>
+      <form onSubmit={submitStockAdjustment} className="space-y-4">
+        <p className="text-xs text-slate-500">Mọi thao tác nhập/xuất đều lưu vào lịch sử kho.</p>
 
         <div className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200/80">
           <ProductImage src={product.image_url} alt={product.name} className="w-12 h-12 rounded-lg object-cover border border-slate-200 shrink-0" />
@@ -196,7 +183,7 @@ export function StockAdjustmentModal({ product, onClose, runAction, onError }) {
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -405,7 +392,7 @@ export default function ProductsTab({
                       <ProductImage src={p.image_url} alt={p.name} className="w-11 h-11 rounded-xl object-cover border border-slate-200 shrink-0" />
                       <div className="min-w-0">
                         <div className="font-semibold text-slate-900 line-clamp-1">{p.name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">
+                        <div className="text-[11px] text-slate-500 font-mono">
                           {p.sku}
                           {p.dimensions ? ` · ${p.dimensions}` : ''}
                         </div>
@@ -433,7 +420,7 @@ export default function ProductsTab({
                     <span className={`font-extrabold text-sm ${low ? 'text-red-600' : 'text-slate-800'}`}>
                       {p.stock}
                     </span>
-                    <span className="text-[11px] text-slate-400 ml-1">báo khi còn {threshold}</span>
+                    <span className="text-[11px] text-slate-500 ml-1">báo khi còn {threshold}</span>
                     {low && (
                       <span className="ml-1.5 px-1.5 py-0.5 rounded bg-red-50 text-red-600 text-[10px] font-bold">
                         Thấp

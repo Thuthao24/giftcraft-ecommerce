@@ -471,7 +471,7 @@ export function CartProvider({ children }) {
       {toast && (
         <div
           role="status"
-          className="fixed bottom-20 md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-[60] px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg border border-slate-700 text-center sm:text-left"
+          className="fixed top-28 left-4 right-4 sm:left-auto lg:top-auto lg:bottom-5 lg:left-5 lg:right-auto z-[60] px-4 py-3 rounded-xl bg-slate-900 text-white text-xs font-semibold shadow-lg border border-slate-700 text-center sm:text-left"
         >
           {toast}
         </div>

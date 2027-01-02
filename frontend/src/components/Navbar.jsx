@@ -102,6 +102,11 @@ export default function Navbar() {
   const deliveryPromise = hub === 'Ho Chi Minh' ? 'Giao hỏa tốc 2–4h TP.HCM' : 'Giao chống sốc toàn quốc';
   const navigate = useNavigate();
   const location = useLocation();
+  const isActive = (path) => location.pathname === path || location.pathname.startsWith(`${path}/`);
+  const navLinkClass = (path) =>
+    `whitespace-nowrap transition hover:text-brand-600 ${
+      isActive(path) ? 'text-brand-600 underline decoration-2 underline-offset-8' : ''
+    }`;
   const [open, setOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [actionCounts, setActionCounts] = useState({});
@@ -359,7 +364,7 @@ export default function Navbar() {
                                   )}
                                 </div>
                                 <p className="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{n.message}</p>
-                                <div className="text-[10px] text-slate-400 mt-1">{formatDateTimeVN(n.created_at)}</div>
+                                <div className="text-[10px] text-slate-500 mt-1">{formatDateTimeVN(n.created_at)}</div>
                               </div>
                             </button>
                           ))
@@ -498,7 +503,7 @@ export default function Navbar() {
 
         {/* Live Floating Toast when a brand-new order arrives */}
         {liveToastOrder && (
-          <div className="fixed bottom-20 md:bottom-5 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 p-4 flex items-start gap-3">
+          <div className="fixed top-20 md:top-auto md:bottom-5 right-4 left-4 sm:left-auto sm:w-96 z-50 bg-slate-900 text-white rounded-2xl shadow-2xl border border-slate-700 p-4 flex items-start gap-3">
             <div className="w-9 h-9 rounded-xl bg-rose-600 text-white flex items-center justify-center shrink-0">
               <Bell className="w-4 h-4" />
             </div>
@@ -562,7 +567,7 @@ export default function Navbar() {
 
   return (
     <>
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-rose-100 shadow-sm">
+      <header className="sticky -top-12 lg:top-0 z-40 bg-white/95 backdrop-blur border-b border-rose-100 shadow-sm">
         {/* Top Delivery Hub & Same-Day Banner (Customer Storefront) */}
         <div className="bg-brand-700 text-white text-[11px] sm:text-xs">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
@@ -596,17 +601,17 @@ export default function Navbar() {
           <SearchBox className="hidden lg:block flex-1 min-w-[120px] max-w-[240px]" />
 
           <nav aria-label="Điều hướng cửa hàng" className="hidden lg:flex items-center gap-3 xl:gap-5 text-[13px] xl:text-sm font-medium text-slate-700">
-            <Link to="/combos" className="flex items-center gap-1 hover:text-brand-600 transition font-semibold whitespace-nowrap">
+            <Link to="/combos" aria-current={isActive('/combos') ? 'page' : undefined} className={`flex items-center gap-1 font-semibold ${navLinkClass('/combos')}`}>
               <Package className="hidden xl:block w-4 h-4 text-brand-500 shrink-0" /> Hộp Quà Có Sẵn
             </Link>
-            <Link to="/builder" className="flex items-center gap-1 text-brand-600 font-semibold hover:text-brand-700 whitespace-nowrap">
-              <Gift className="hidden xl:block w-4 h-4 shrink-0" /> Tự Thiết Kế Hộp
+            <Link to="/builder" aria-current={isActive('/builder') ? 'page' : undefined} className={`flex items-center gap-1 font-semibold ${navLinkClass('/builder')}`}>
+              <Gift className="hidden xl:block w-4 h-4 text-brand-500 shrink-0" /> Tự Thiết Kế Hộp
             </Link>
-            <Link to="/products" className="hover:text-brand-600 transition whitespace-nowrap">Quà Tặng Lẻ</Link>
-            <Link to="/recommend" className="flex items-center gap-1 hover:text-brand-600 transition whitespace-nowrap">
+            <Link to="/products" aria-current={isActive('/products') ? 'page' : undefined} className={navLinkClass('/products')}>Quà Tặng Lẻ</Link>
+            <Link to="/recommend" aria-current={isActive('/recommend') ? 'page' : undefined} className={`flex items-center gap-1 ${navLinkClass('/recommend')}`}>
               <Sparkles className="hidden xl:block w-4 h-4 text-amber-500 shrink-0" /> Gợi ý Quà
             </Link>
-            {user && !storeView && <Link to="/orders" className="hover:text-brand-600 transition whitespace-nowrap">Đơn hàng</Link>}
+            {user && !storeView && <Link to="/orders" aria-current={isActive('/orders') ? 'page' : undefined} className={navLinkClass('/orders')}>Đơn hàng</Link>}
           </nav>
 
           <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
@@ -684,16 +689,16 @@ export default function Navbar() {
         {/* Mobile & Tablet Slide-Down Menu (Customer Storefront) */}
         {open && (
           <div className="lg:hidden bg-white border-t border-rose-100 px-4 py-3 space-y-1 text-sm font-medium shadow-lg">
-            <Link to="/combos" onClick={() => setOpen(false)} className="flex items-center gap-2.5 py-3 border-b border-slate-100 font-semibold">
+            <Link to="/combos" aria-current={isActive('/combos') ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex items-center gap-2.5 py-3 border-b border-slate-100 font-semibold ${isActive('/combos') ? 'text-brand-600' : ''}`}>
               <Package className="w-4 h-4 text-brand-600" /> Hộp Quà Có Sẵn
             </Link>
-            <Link to="/builder" onClick={() => setOpen(false)} className="flex items-center gap-2.5 py-3 border-b border-slate-100 text-brand-600 font-semibold">
-              <Gift className="w-4 h-4" /> Tự Thiết Kế Hộp Quà
+            <Link to="/builder" aria-current={isActive('/builder') ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex items-center gap-2.5 py-3 border-b border-slate-100 font-semibold ${isActive('/builder') ? 'text-brand-600' : ''}`}>
+              <Gift className="w-4 h-4 text-brand-600" /> Tự Thiết Kế Hộp Quà
             </Link>
-            <Link to="/products" onClick={() => setOpen(false)} className="flex items-center gap-2.5 py-3 border-b border-slate-100">
+            <Link to="/products" aria-current={isActive('/products') ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex items-center gap-2.5 py-3 border-b border-slate-100 ${isActive('/products') ? 'text-brand-600 font-semibold' : ''}`}>
               <Grid className="w-4 h-4 text-slate-500" /> Danh mục Quà Tặng Lẻ
             </Link>
-            <Link to="/recommend" onClick={() => setOpen(false)} className="flex items-center gap-2.5 py-3 border-b border-slate-100">
+            <Link to="/recommend" aria-current={isActive('/recommend') ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex items-center gap-2.5 py-3 border-b border-slate-100 ${isActive('/recommend') ? 'text-brand-600 font-semibold' : ''}`}>
               <Sparkles className="w-4 h-4 text-amber-500" /> Gợi ý Quà Tặng theo ngân sách
             </Link>
             {user && !storeView && (

@@ -252,7 +252,7 @@ export default function AdminDashboardPage() {
         </div>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute right-0 top-0 bottom-1 w-9 bg-gradient-to-l from-rose-50/95 via-rose-50/60 to-transparent"
+          className="pointer-events-none absolute right-0 top-0 bottom-1 w-9 bg-gradient-to-l from-cream via-cream/60 to-transparent"
         />
       </div>
 

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { AlertCircle, ArrowLeft, Mail, Pencil, ShoppingBag } from 'lucide-react';
+import { AlertCircle, Mail, Pencil, ShoppingBag } from 'lucide-react';
 import api, { formatVND } from '../api/client';
+import Breadcrumb from '../components/Breadcrumb';
 import { ComboPhotos, ComboPrice, canDeliverToday } from '../components/ComboCard';
 import Commitments from '../components/Commitments';
 import ProductImage from '../components/ProductImage';
@@ -81,9 +82,13 @@ export default function ComboDetailPage() {
 
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <Link to="/combos" className="inline-flex items-center gap-1 min-h-[44px] text-sm text-slate-500 hover:text-brand-600 mb-2">
-        <ArrowLeft className="w-4 h-4" aria-hidden="true" /> Tất cả hộp quà
-      </Link>
+      <Breadcrumb
+        items={[
+          { label: 'Trang chủ', to: '/' },
+          { label: 'Hộp quà có sẵn', to: '/combos' },
+        ]}
+        current={combo.name}
+      />
 
       <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-6 grid md:grid-cols-2 gap-6 sm:gap-8 items-start">
         <div className="min-w-0 space-y-4">

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
+import { isTopLayer, pushLayer } from './modalStack';
 
 const WIDTHS = { sm: 'sm:max-w-md', md: 'sm:max-w-xl', lg: 'sm:max-w-3xl' };
 
@@ -11,7 +12,10 @@ export default function Modal({ title, onClose, children, footer = null, size = 
 
   useEffect(() => {
     const opener = document.activeElement;
+    const layer = {};
+    const removeLayer = pushLayer(layer);
     const onKeyDown = (e) => {
+      if (!isTopLayer(layer)) return;
       if (e.key === 'Escape') closeRef.current();
       if (e.key !== 'Tab') return;
       const focusable = panelRef.current?.querySelectorAll(
@@ -29,12 +33,10 @@ export default function Modal({ title, onClose, children, footer = null, size = 
       }
     };
     document.addEventListener('keydown', onKeyDown);
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
     panelRef.current?.focus();
     return () => {
       document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
+      removeLayer();
       opener?.focus?.();
     };
   }, []);
@@ -52,7 +54,7 @@ export default function Modal({ title, onClose, children, footer = null, size = 
         aria-modal="true"
         aria-label={title}
         tabIndex={-1}
-        className={`w-full ${WIDTHS[size]} max-h-[92vh] bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col focus:outline-none`}
+        className={`gc-modal w-full ${WIDTHS[size]} max-h-[92vh] bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col focus:outline-none`}
       >
         <div className="px-4 sm:px-5 py-3 border-b border-slate-200 flex items-center justify-between gap-3">
           <h2 className="font-bold text-slate-900 min-w-0">{title}</h2>

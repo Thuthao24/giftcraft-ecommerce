@@ -128,12 +128,18 @@ function AppShell() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col overflow-x-hidden ${
+      className={`min-h-screen flex flex-col overflow-x-clip ${
         isBuilder ? 'pb-36 md:pb-20 lg:pb-0' : 'pb-20 md:pb-0'
       }`}
     >
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[90] focus:px-4 focus:py-3 focus:rounded-xl focus:bg-slate-900 focus:text-white focus:text-sm focus:font-semibold"
+      >
+        Chuyển tới nội dung chính
+      </a>
       <Navbar />
-      <main className="flex-1">
+      <main id="main-content" tabIndex={-1} className="flex-1 focus:outline-none">
         <Suspense fallback={<PageLoader />}>
           <Routes>
           <Route path="/" element={<CustomerOnlyRoute browsable><HomePage /></CustomerOnlyRoute>} />

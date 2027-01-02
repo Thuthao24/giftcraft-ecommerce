@@ -14,7 +14,7 @@ import {
   Truck,
 } from 'lucide-react';
 import api from '../api/client';
-import ComboCard from '../components/ComboCard';
+import ComboCard, { ComboCardSkeleton } from '../components/ComboCard';
 import ProductCard, { ProductCardSkeleton } from '../components/ProductCard';
 import ProductImage from '../components/ProductImage';
 import { StarRating } from '../components/StarRating';
@@ -32,6 +32,7 @@ const OCCASION_PICKS = [
 ];
 const FEATURED_GROUPS = 4;
 const FEATURED_PER_GROUP = 2;
+const CATEGORY_PLACEHOLDERS = 6;
 
 function SectionTitle({ children, to, linkLabel = 'Xem tất cả' }) {
   return (
@@ -52,6 +53,8 @@ export default function HomePage() {
   const [combos, setCombos] = useState([]);
   const [testimonials, setTestimonials] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [combosLoading, setCombosLoading] = useState(true);
+  const [categoriesLoading, setCategoriesLoading] = useState(true);
 
   const { hub } = useCart();
   const slogan = freeshipSlogan(useShippingMethods(), hub);
@@ -59,8 +62,8 @@ export default function HomePage() {
   useEffect(() => {
     const load = (url, apply) => api.get(url).then((r) => apply(r.data.data || [])).catch(() => {});
     load('/products?item_type=gift&sort=best_selling&limit=100', setGifts).finally(() => setLoading(false));
-    load('/categories', setCategories);
-    load('/giftbox/combos', setCombos);
+    load('/categories', setCategories).finally(() => setCategoriesLoading(false));
+    load('/giftbox/combos', setCombos).finally(() => setCombosLoading(false));
     load('/testimonials', setTestimonials);
   }, []);
 
@@ -81,6 +84,8 @@ export default function HomePage() {
   }, [gifts]);
 
   const giftCategories = categories.filter((c) => imageByCategory.has(c.slug));
+  // A category needs both its name and a product photo
+  const categoryPhotosLoading = loading || categoriesLoading;
   const featuredCombos = combos
     .filter((c) => Number(c.max_available_qty) > 0)
     .sort((a, b) => Number(b.savings_percent) - Number(a.savings_percent))
@@ -145,24 +150,31 @@ export default function HomePage() {
         </div>
       </section>
 
-      {featuredCombos.length > 0 && (
+      {(combosLoading || featuredCombos.length > 0) && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 sm:pb-12">
           <SectionTitle to="/combos">Hộp quà phối sẵn</SectionTitle>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6">
-            {featuredCombos.map((c) => (
-              <ComboCard key={c.id} combo={c} />
-            ))}
+            {combosLoading
+              ? Array.from({ length: 3 }, (_, i) => <ComboCardSkeleton key={i} />)
+              : featuredCombos.map((c) => <ComboCard key={c.id} combo={c} />)}
           </div>
         </section>
       )}
 
       <VoucherStrip />
 
-      {giftCategories.length > 0 && (
+      {(categoryPhotosLoading || giftCategories.length > 0) && (
         <section className="max-w-7xl mx-auto px-4 sm:px-6 pb-8 sm:pb-12">
           <SectionTitle to="/products">Danh mục quà tặng</SectionTitle>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-            {giftCategories.map((c) => (
+            {categoryPhotosLoading &&
+              Array.from({ length: CATEGORY_PLACEHOLDERS }, (_, i) => (
+                <div key={i} className="rounded-2xl bg-white border border-slate-200 overflow-hidden animate-pulse">
+                  <div className="aspect-[4/3] bg-slate-100" />
+                  <div className="p-3 h-[66px] sm:h-[70px]" />
+                </div>
+              ))}
+            {!categoryPhotosLoading && giftCategories.map((c) => (
               <Link
                 key={c.id}
                 to={`/products?category=${c.slug}`}

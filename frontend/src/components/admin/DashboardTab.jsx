@@ -6,13 +6,12 @@ import {
   Calendar,
   CheckCircle2,
   Loader2,
-  Mail,
   PackagePlus,
   Send,
-  X,
 } from 'lucide-react';
 import api, { formatVND } from '../../api/client';
 import { getOrderStatusMeta } from '../../utils/labels';
+import Modal from '../Modal';
 import AlertCenter from './AlertCenter';
 import SalesInsights from './SalesInsights';
 
@@ -57,34 +56,17 @@ export function SmtpCheckModal({ open, onClose, smtpConfigured, mailLikelyBlocke
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Kiểm tra gửi thư"
+    <Modal
+      title="Kiểm tra gửi thư"
+      size="sm"
+      busy={smtpTesting}
+      onClose={() => {
+        setSmtpResult(null);
+        onClose();
+      }}
     >
-      <div className="bg-white rounded-2xl max-w-md w-full p-5 sm:p-6 space-y-4 shadow-xl border border-slate-200 text-xs">
-        <div className="flex items-start justify-between gap-2 border-b border-slate-100 pb-3">
-          <div>
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <Mail className="w-4 h-4 text-brand-600" aria-hidden="true" /> Kiểm tra gửi thư
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Kiểm tra web có gửi được mã xác nhận và thư báo đơn cho khách không.
-            </p>
-          </div>
-          <button
-            type="button"
-            aria-label="Đóng"
-            onClick={() => {
-              setSmtpResult(null);
-              onClose();
-            }}
-            className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+      <div className="space-y-4 text-xs">
+        <p className="text-slate-500">Kiểm tra web có gửi được mã xác nhận và thư báo đơn cho khách không.</p>
 
         <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 space-y-1">
           <div>
@@ -119,6 +101,7 @@ export function SmtpCheckModal({ open, onClose, smtpConfigured, mailLikelyBlocke
 
           {smtpResult && (
             <div
+              role={smtpResult.ok ? 'status' : 'alert'}
               className={`p-3 rounded-xl border text-xs leading-relaxed ${
                 smtpResult.ok
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
@@ -155,7 +138,7 @@ export function SmtpCheckModal({ open, onClose, smtpConfigured, mailLikelyBlocke
           </div>
         </form>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -270,7 +253,7 @@ export default function DashboardTab({
           <div className="text-lg sm:text-xl font-extrabold text-brand-700 mt-1 tabular-nums">
             {formatVND(netProductRevenue)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-500 mt-1">
             {summary.completed_orders ?? 0} đơn hoàn thành · Đã trừ voucher
           </div>
         </div>
@@ -280,7 +263,7 @@ export default function DashboardTab({
           <div className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {formatVND(shippingCollected)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-500 mt-1">
             Phí ship khách trả trên đơn hoàn thành
           </div>
         </div>
@@ -324,7 +307,7 @@ export default function DashboardTab({
           <div className="text-lg sm:text-xl font-extrabold text-teal-700 mt-1 tabular-nums">
             {formatVND(actualRefundedAmount)}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-500 mt-1">
             {Number(summary.partial_refunded_amount) > 0
               ? `Trong đó hoàn một phần: ${formatVND(summary.partial_refunded_amount)}`
               : 'Tổng tiền đã xác nhận hoàn trả cho khách'}
@@ -336,7 +319,7 @@ export default function DashboardTab({
           <div className="text-lg sm:text-xl font-extrabold text-slate-900 mt-1 tabular-nums">
             {summary.total_orders ?? 0}
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-500 mt-1">
             Hoàn thành: {summary.completed_orders ?? 0} · Đã hủy: {summary.cancelled_orders ?? 0}
           </div>
         </div>
@@ -348,7 +331,7 @@ export default function DashboardTab({
           <div className="text-lg sm:text-xl font-extrabold text-red-700 mt-1 tabular-nums">
             {dash.low_stock_count} sản phẩm
           </div>
-          <div className="text-[11px] text-slate-400 mt-1">
+          <div className="text-[11px] text-slate-500 mt-1">
             Theo ngưỡng riêng từng sản phẩm &amp; bao bì
           </div>
         </div>

@@ -47,6 +47,21 @@ export function ComboPrice({ combo, large = false }) {
   );
 }
 
+export function ComboCardSkeleton() {
+  return (
+    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden animate-pulse">
+      <div className="aspect-[16/10] bg-slate-100" />
+      <div className="p-4 h-[228px] flex flex-col gap-2">
+        <div className="h-5 bg-slate-100 rounded w-3/4" />
+        <div className="h-8 bg-slate-100 rounded w-full" />
+        <div className="h-4 bg-slate-100 rounded w-1/3" />
+        <div className="mt-auto h-7 bg-slate-100 rounded w-1/2" />
+        <div className="h-11 bg-slate-100 rounded-xl w-full" />
+      </div>
+    </div>
+  );
+}
+
 export default function ComboCard({ combo }) {
   const { addCombo, hub } = useCart();
   const stock = stockStatus(combo.max_available_qty, 'bộ');
