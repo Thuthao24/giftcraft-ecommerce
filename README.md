@@ -166,31 +166,4 @@ Làm sau khi web đã **Live**:
 ### Khác biệt giữa TiDB và MySQL 8.0
 Mã được viết và kiểm thử trên MySQL 8.0. TiDB dùng chung giao thức và phần lớn cú pháp, nhưng [mặc định tắt ràng buộc CHECK](https://docs.pingcap.com/tidb/stable/constraints/). Vì vậy các điều kiện như tồn kho không âm do câu lệnh trừ kho và Backend bảo đảm, không dựa vào CHECK.
 
-## 6. Khóa nhánh `main` để chỉ chủ repo được gộp mã
 
-Render tự deploy mỗi khi nhánh `main` thay đổi, nên khóa `main` cũng là bảo vệ web đang chạy. Làm **sau khi** đã đưa bản mới nhất lên. Chỉ tài khoản **chủ repo** mới thấy mục **Settings**.
-
-### Cách 1. Bỏ quyền của người khác (gọn nhất)
-1. Mở repo → **Settings → Collaborators**.
-2. Bấm **Remove** ở từng người không còn cần sửa mã.
-
-Repo cá nhân trên GitHub không có quyền "chỉ xem" cho cộng tác viên: đã mời là được ghi. Repo công khai thì người khác vẫn xem và tải được, nhưng không đẩy hay gộp mã được.
-
-### Cách 2. Giữ cộng tác viên nhưng khóa `main`
-1. Mở repo → **Settings → Rules → Rulesets → New ruleset → New branch ruleset**.
-2. *Ruleset Name*: `Khoa main`. *Enforcement status*: **Active**.
-3. *Bypass list* → **Add bypass** → chọn **Repository admin**. Không thêm vai trò nào khác. Ở repo cá nhân, chỉ chủ repo có vai trò này.
-4. *Target branches* → **Add target** → **Include default branch**.
-5. Ở phần *Rules*, tích **Restrict updates**, **Restrict deletions** và **Block force pushes**.
-6. Bấm **Create**.
-
-Sau đó thành viên khác vẫn tạo nhánh riêng và mở Pull Request được, nhưng chỉ chủ repo gộp được vào `main`.
-
-### Kiểm tra đã khóa chưa
-Nhờ một thành viên thử đẩy thẳng lên `main` hoặc bấm **Merge** một Pull Request. Nếu GitHub từ chối là đã khóa đúng. Đừng tự thử bằng tài khoản chủ repo, vì tài khoản này luôn được phép.
-
-### Khóa cả tài khoản chủ repo
-Hai cách trên không có tác dụng nếu người khác dùng chung tài khoản chủ repo.
-1. Đổi mật khẩu GitHub và bật xác thực hai lớp ở **Settings → Password and authentication**.
-2. Đăng xuất các máy lạ ở **Settings → Sessions**; xóa khóa cũ ở **Developer settings → Personal access tokens** và **SSH and GPG keys**.
-3. Trên Render và TiDB Cloud, chỉ để những người thật sự cần có quyền vào.
