@@ -23,7 +23,7 @@ const vnpay = require('../../utils/vnpay');
 const { logAdminAudit } = require('../../utils/auditLog');
 const { sendNewOrderAdminAlertEmail, sendAdminUrgentAlertEmail } = require('../../utils/mailer');
 const { notifyCustomer, createAdminNotification } = require('../../utils/orderNotifier');
-const { sanitizePlainText, parsePositiveInt } = require('../../utils/sanitize');
+const { sanitizePlainText, parsePositiveInt, dbTimeToMs } = require('../../utils/sanitize');
 const { parseBankDetails } = require('../../utils/bank');
 const { isHcmc, findHcmcWard, resolveDeliveryHub, isExpressExcluded } = require('../../utils/deliveryAreas');
 const { getSettings } = require('../../utils/settings');
@@ -311,7 +311,7 @@ async function restoreOrderVoucher(tx, order) {
     await orderRepo.restoreUserVoucher({ id: uv.id, orderId: order.id }, tx);
   }
   if (voucher) {
-    const notExpired = new Date() <= new Date(voucher.end_at);
+    const notExpired = Date.now() <= dbTimeToMs(voucher.end_at);
     const shouldReactivate = !Number(voucher.is_manually_locked) && notExpired ? 1 : Number(voucher.is_active);
     await orderRepo.restoreVoucherUsage({ voucherId: voucher.id, wasInWallet, shouldReactivate }, tx);
   }

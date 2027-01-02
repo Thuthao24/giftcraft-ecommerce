@@ -194,6 +194,12 @@ test('TC11 & TC12: Rule-based Gift Recommendation respects budget and empty hint
   assert.ok(sug.json.data.suggestions.length > 0);
   assert.ok(sug.json.data.suggestions.every((s) => s.price <= 200000));
 
+  // The catalog uses the same words customers pick from, so no gift is left out because of a synonym
+  const synonyms = ['Lễ tốt nghiệp', 'Lễ tình nhân', 'Quà cảm ơn', 'Tri ân', 'Ban bè', 'Bạn thân', 'Đáng yêu', 'Vintage hoài cổ'];
+  const [tagged] = await db.query('SELECT sku, occasions, recipients, hobbies FROM products');
+  const missed = tagged.filter((p) => [p.occasions, p.recipients, p.hobbies].join(',').split(',').some((t) => synonyms.includes(t.trim())));
+  assert.deepEqual(missed.map((p) => p.sku), []);
+
   const low = await req('POST', '/api/recommendations/suggest', {
     body: { recipient: 'Bạn bè', occasion: 'Sinh nhật', budget_max: 5000 },
   });
@@ -1984,6 +1990,20 @@ test('FIX-01 & FIX-25: admin screens count the sample data like every other orde
   for (const kind of ['single_total', 'box_total', 'combo_total']) assert.ok(seeded.some((o) => Number(o[kind]) > 0), kind);
   assert.deepEqual(await refreshSampleOrders(), { updated: 0, rebuilt: false });
 
+  // Databases seeded earlier still carry the old placeholder wording: a start replaces it, without changing any date
+  const sampleTexts = async () =>
+    (await db.query(
+      `SELECT o.order_code, o.recipient_name, o.recipient_phone, o.shipping_address, o.updated_at, u.full_name, h.location_note
+       FROM orders o JOIN users u ON u.id = o.user_id JOIN order_status_history h ON h.order_id = o.id
+       WHERE o.is_simulated = 1 ORDER BY o.id, h.id`
+    ))[0];
+  const freshTexts = await sampleTexts();
+  assert.ok(freshTexts.every((o) => o.recipient_name === o.full_name && o.recipient_phone && o.shipping_address && !/mô phỏng/.test(o.location_note)));
+  await db.query("UPDATE order_status_history SET location_note = CONCAT('Cập nhật tự động dữ liệu mô phỏng (', status, ')') WHERE order_id IN (SELECT id FROM orders WHERE is_simulated = 1)");
+  await db.query("UPDATE orders SET recipient_name = 'Người nhận mẫu', recipient_phone = '0909000111', shipping_address = 'TP. Thủ Đức, TP.HCM', updated_at = updated_at WHERE is_simulated = 1");
+  await refreshSampleOrders();
+  assert.deepEqual(await sampleTexts(), freshTexts);
+
   const realBefore = await realState();
   const simIds = "(SELECT id FROM orders WHERE is_simulated = 1)";
   await db.query(`DELETE FROM order_gift_box_items WHERE order_gift_box_id IN (SELECT id FROM order_gift_boxes WHERE order_id IN ${simIds})`);
@@ -2254,6 +2274,16 @@ test('FIX-22: a running voucher can be edited but its value is frozen after firs
   const pub = (await req('GET', '/api/vouchers/public')).json;
   assert.ok(pub.upcoming.some((v) => v.code === 'FUTURE2028'));
   assert.ok(pub.active.every((v) => v.computed_status !== 'UPCOMING'));
+
+  // Times are stored in UTC: a code ending or starting in 3 hours is judged right whatever the server's own time zone
+  const [[saved]] = await db.query('SELECT start_at, end_at FROM vouchers WHERE id = ?', [used.id]);
+  const utcIn = (hours) => new Date(Date.now() + hours * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  const statusWith = async (startHours, endHours) => {
+    await db.query('UPDATE vouchers SET start_at = ?, end_at = ? WHERE id = ?', [utcIn(startHours), utcIn(endHours), used.id]);
+    return (await req('GET', '/api/vouchers/admin', { token: adminToken })).json.data.find((v) => v.id === used.id).computed_status;
+  };
+  assert.deepEqual([await statusWith(-3, 3), await statusWith(3, 6), await statusWith(-6, -3)], ['ACTIVE', 'UPCOMING', 'EXPIRED']);
+  await db.query('UPDATE vouchers SET start_at = ?, end_at = ? WHERE id = ?', [saved.start_at, saved.end_at, used.id]);
 });
 
 test('FIX-24 & FIX-25: returns (2 tries, faulty items, bank), review edit once, low rating alert', async () => {

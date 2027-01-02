@@ -9,6 +9,17 @@ const SAMPLE_SPREAD_DAYS = 29;
 const SAMPLE_ACTIVE_DAYS = { SHIPPING: 5, PACKING: 3, CONFIRMED: 2 };
 const SAMPLE_STATUSES = ['COMPLETED', 'COMPLETED', 'COMPLETED', 'SHIPPING', 'PACKING', 'CONFIRMED', 'CANCELLED'];
 const MAX_SAMPLE_REVIEWS = 80;
+const SAMPLE_NOTES = {
+  COMPLETED: 'Đã giao hàng thành công cho người nhận.',
+  SHIPPING: 'Đã bàn giao cho GHN, đơn đang trên đường giao.',
+  PACKING: 'Shop đang đóng gói hàng.',
+  CONFIRMED: 'Shop đã xác nhận đơn.',
+  CANCELLED: 'Đơn hàng đã hủy.',
+};
+// Wording used by databases seeded before the sample orders carried their customer's own details
+const OLD_RECIPIENT = 'Người nhận mẫu';
+const OLD_ADDRESS = 'TP. Thủ Đức, TP.HCM';
+const oldNote = (status) => `Cập nhật tự động dữ liệu mô phỏng (${status})`;
 const CARD_MESSAGES = [
   'Chúc bạn sinh nhật thật vui và nhiều niềm vui!',
   'Cảm ơn bạn đã luôn ở bên cạnh mình.',
@@ -193,17 +204,20 @@ async function insertSampleContents(exec, orderId, { single, box, combo }) {
 
 async function seedSampleOrders({ count, customerIds, nowMs = Date.now() }, exec = db) {
   const catalog = await loadSampleCatalog(exec);
+  const [customerRows] = await exec.query("SELECT id, full_name, phone, default_address FROM users WHERE role = 'customer'");
+  const customers = new Map(customerRows.map((c) => [Number(c.id), c]));
   let reviews = 0;
   for (const { i, status, createdAt, updatedAt, completedAt, reviewedAt } of buildSampleOrderSchedule(count, nowMs)) {
     const draft = buildSampleOrder(i, catalog);
     const userId = customerIds[i % customerIds.length];
+    const customer = customers.get(Number(userId));
     const payMethod = i % 2 === 0 ? 'VNPAY' : 'COD';
     const payStatus = status === 'COMPLETED' ? 'PAID' : status === 'CANCELLED' ? 'FAILED' : payMethod === 'VNPAY' ? 'PAID' : 'UNPAID';
 
     const [oRes] = await exec.query(
       `INSERT INTO orders (order_code, user_id, status, payment_method, payment_status, shipping_method_id, shipping_method_name, subtotal, discount_amount, shipping_fee, shipping_subsidy, total_amount, recipient_name, recipient_phone, shipping_address, carrier_name, tracking_code, completed_at, created_at, updated_at, is_simulated)
-       VALUES (?, ?, ?, ?, ?, 1, 'Giao tiêu chuẩn nội thành TP.HCM', ?, 0, ?, ?, ?, 'Người nhận mẫu', '0909000111', 'TP. Thủ Đức, TP.HCM', 'GHN', ?, ?, ?, ?, 1)`,
-      [sampleCode('GC', i), userId, status, payMethod, payStatus, draft.subtotal, draft.shippingFee, draft.shippingSubsidy, draft.total, sampleCode('GHN', i), completedAt, createdAt, updatedAt]
+       VALUES (?, ?, ?, ?, ?, 1, 'Giao tiêu chuẩn nội thành TP.HCM', ?, 0, ?, ?, ?, ?, ?, ?, 'GHN', ?, ?, ?, ?, 1)`,
+      [sampleCode('GC', i), userId, status, payMethod, payStatus, draft.subtotal, draft.shippingFee, draft.shippingSubsidy, draft.total, customer.full_name, customer.phone, customer.default_address, sampleCode('GHN', i), completedAt, createdAt, updatedAt]
     );
     const orderId = oRes.insertId;
     await insertSampleContents(exec, orderId, draft);
@@ -213,7 +227,7 @@ async function seedSampleOrders({ count, customerIds, nowMs = Date.now() }, exec
     );
     await exec.query(
       `INSERT INTO order_status_history (order_id, status, location_note, created_at) VALUES (?, ?, ?, ?)`,
-      [orderId, status, `Cập nhật tự động dữ liệu mô phỏng (${status})`, updatedAt]
+      [orderId, status, SAMPLE_NOTES[status], updatedAt]
     );
     if (status === 'COMPLETED' && reviews < MAX_SAMPLE_REVIEWS) {
       await exec.query(
@@ -225,10 +239,28 @@ async function seedSampleOrders({ count, customerIds, nowMs = Date.now() }, exec
   }
 }
 
+// Gives older sample orders their customer's own name, phone and address, and the same notes a real order has
+async function relabelSampleOrders(tx) {
+  const customerValue = (column, fallback) => `COALESCE((SELECT NULLIF(u.${column}, '') FROM users u WHERE u.id = orders.user_id), ${fallback})`;
+  await tx.query(
+    `UPDATE orders
+     SET shipping_address = CASE WHEN shipping_address = ? THEN ${customerValue('default_address', 'shipping_address')} ELSE shipping_address END,
+         recipient_phone = ${customerValue('phone', 'recipient_phone')},
+         recipient_name = ${customerValue('full_name', 'recipient_name')},
+         updated_at = updated_at
+     WHERE is_simulated = 1 AND recipient_name = ?`,
+    [OLD_ADDRESS, OLD_RECIPIENT]
+  );
+  for (const [status, note] of Object.entries(SAMPLE_NOTES)) {
+    await tx.query('UPDATE order_status_history SET location_note = ? WHERE status = ? AND location_note = ?', [note, status, oldNote(status)]);
+  }
+}
+
 // Runs at startup: keeps the sample orders inside the last 30 days, and turns older single-gift samples into the current
 // mix of boxes once. Real orders, and sample orders somebody already handled, are never touched.
 async function refreshSampleOrders({ nowMs = Date.now() } = {}) {
   return db.withTransaction(async (tx) => {
+    await relabelSampleOrders(tx);
     const [rows] = await tx.query(
       `SELECT o.id, o.order_code, o.status, o.created_at,
               (SELECT COUNT(*) FROM return_requests rr WHERE rr.order_id = o.id) AS return_count

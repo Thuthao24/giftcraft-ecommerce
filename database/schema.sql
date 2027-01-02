@@ -1,5 +1,5 @@
 -- GiftCraft E-Commerce MySQL 8.0 Schema
--- Standardized for UC01-UC20, UC22-UC25 (T01 + T12) + Stage B Audit Hardening + Wave 1-3 Upgrades (26 Tables)
+-- Standardized for UC01-UC20, UC22-UC25 (T01 + T12) + Stage B Audit Hardening + Wave 1-3 Upgrades (29 Tables)
 
 CREATE DATABASE IF NOT EXISTS giftcraft_db
   CHARACTER SET utf8mb4

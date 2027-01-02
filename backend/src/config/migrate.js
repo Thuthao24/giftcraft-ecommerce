@@ -155,6 +155,39 @@ function christmasVoucherPeriod(now = new Date()) {
   return { startAt: `${year}-11-30 17:00:00`, endAt: `${year}-12-26 16:59:59` };
 }
 
+// Words outside the lists customers choose from hid these goods from the gift finder: [sku, column, old, new]
+const SAMPLE_TAG_FIXES = [
+  ['SP001', 'occasions', 'Sinh nhật, Lễ tốt nghiệp, Tết thiếu nhi', 'Sinh nhật, Tốt nghiệp, Tết thiếu nhi'],
+  ['SP004', 'hobbies', 'Đáng yêu, tinh nghịch, gần gũi', 'Dễ thương, tinh nghịch, gần gũi'],
+  ['SP006', 'recipients', 'Bạn thân, Người yêu', 'Bạn bè, Người yêu'],
+  ['SP007', 'hobbies', 'Đáng  yêu, vui nhộn', 'Dễ thương, vui nhộn'],
+  ['SP009', 'hobbies', 'Đáng yêu, ngộ nghĩnh, ấm áp', 'Dễ thương, ngộ nghĩnh, ấm áp'],
+  ['SP010', 'recipients', 'Người thân, Ban bè', 'Người thân, Bạn bè'],
+  ['SP010', 'hobbies', 'Đáng yêu, vui nhộn', 'Dễ thương, vui nhộn'],
+  ['SP021', 'occasions', 'Sinh nhật, Kỷ niệm, Chúc mừng, Lễ tình nhân, Ngày nhà giáo', 'Sinh nhật, Kỷ niệm, Chúc mừng, Valentine, Ngày nhà giáo'],
+  ['SP024', 'occasions', 'Sinh nhật, Tri ân', 'Sinh nhật, Cảm ơn'],
+  ['SP026', 'hobbies', 'Ngọt ngào, Dễ thương, Đáng yêu, Lãng mạn', 'Ngọt ngào, Dễ thương, Lãng mạn'],
+  ['SP027', 'occasions', 'Tốt nghiệp, Tri ân', 'Tốt nghiệp, Cảm ơn'],
+  ['SP029', 'occasions', 'Quà cảm ơn, Kỷ niệm, 8/3, 20/10', 'Cảm ơn, Kỷ niệm, 8/3, 20/10'],
+  ['SP030', 'occasions', 'Tốt nghiệp, Tri ân', 'Tốt nghiệp, Cảm ơn'],
+  ['SP030', 'hobbies', 'Sang trọng, Vintage hoài cổ, Trang nhã', 'Sang trọng, Vintage, Trang nhã'],
+];
+
+async function fixSampleTags(applied) {
+  const skus = [...new Set(SAMPLE_TAG_FIXES.map(([sku]) => sku))];
+  const [rows] = await db.query(
+    `SELECT id, sku, recipients, occasions, hobbies FROM products WHERE sku IN (${skus.map(() => '?').join(',')})`,
+    skus
+  );
+  const bySku = new Map(rows.map((r) => [r.sku, r]));
+  for (const [sku, column, from, to] of SAMPLE_TAG_FIXES) {
+    const product = bySku.get(sku);
+    if (product?.[column] !== from) continue;
+    await db.query(`UPDATE products SET ${column} = ? WHERE id = ?`, [to, product.id]);
+    applied.push(`products.${sku}.${column}(tags)`);
+  }
+}
+
 async function runRuntimeMigrations({ silent = false } = {}) {
   if (env.dbClient === 'sqlite') {
     return { skipped: true, reason: 'sqlite', applied: [] };
@@ -337,6 +370,7 @@ async function runRuntimeMigrations({ silent = false } = {}) {
     [startAt, endAt]
   );
   if (Number(noel.affectedRows || 0) > 0) applied.push('vouchers.NOEL25K(season)');
+  await fixSampleTags(applied);
   if (env.nodeEnv === 'production') {
     const sampleAccounts = await lockSampleAccounts();
     applied.push(...sampleAccounts.applied);

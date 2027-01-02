@@ -29,9 +29,9 @@ function computeVoucherDiscount(v, subtotal) {
 }
 
 function computeVoucherStatus(v) {
-  const now = new Date();
-  const start = new Date(v.start_at);
-  const end = new Date(v.end_at);
+  const now = Date.now();
+  const start = dbTimeToMs(v.start_at);
+  const end = dbTimeToMs(v.end_at);
   if (Number(v.used_count) >= Number(v.usage_limit)) return 'EXHAUSTED';
   if (now > end) return 'EXPIRED';
   if (Number(v.is_manually_locked) || !Number(v.is_active)) return 'LOCKED';
@@ -50,9 +50,9 @@ async function evaluateVoucher({ code, subtotal, userId }, exec = db) {
   if (!v) {
     throw new AppError(400, 'Mã voucher không tồn tại.');
   }
-  const now = new Date();
-  const start = new Date(v.start_at);
-  const end = new Date(v.end_at);
+  const now = Date.now();
+  const start = dbTimeToMs(v.start_at);
+  const end = dbTimeToMs(v.end_at);
 
   if (Number(v.used_count) >= Number(v.usage_limit)) {
     throw new AppError(400, `Mã voucher "${cleanCode}" đã hết lượt sử dụng và đã tự động khóa.`);
@@ -105,9 +105,9 @@ async function evaluateVoucher({ code, subtotal, userId }, exec = db) {
 
 async function listPublicVouchers() {
   const rows = await voucherRepository.findPublicClaimableVouchers();
-  const now = new Date();
+  const now = Date.now();
   const enriched = rows
-    .filter((v) => now <= new Date(v.end_at))
+    .filter((v) => now <= dbTimeToMs(v.end_at))
     .map((v) => ({
       ...v,
       remaining_claims: Math.max(0, Number(v.usage_limit) - Number(v.claimed_count)),
@@ -163,7 +163,7 @@ async function getMyWallet(userId, rawSubtotal) {
       if (a.usable_now !== b.usable_now) {
         return a.usable_now ? -1 : 1;
       }
-      return new Date(a.end_at).getTime() - new Date(b.end_at).getTime();
+      return dbTimeToMs(a.end_at) - dbTimeToMs(b.end_at);
     });
     if (enriched.length && enriched[0].eligible_for_subtotal && enriched[0].estimated_discount > 0) {
       enriched[0].is_best_choice = true;
@@ -184,9 +184,9 @@ async function claimVoucher(userId, rawVoucherId) {
     if (Number(v.is_manually_locked) || !Number(v.is_active)) {
       throw new AppError(400, 'Mã voucher này hiện đang bị khóa.');
     }
-    const now = new Date();
-    if (now < new Date(v.start_at)) throw new AppError(400, 'Chưa đến giờ mở lưu mã voucher này.');
-    if (now > new Date(v.end_at)) throw new AppError(400, 'Mã voucher này đã hết hạn.');
+    const now = Date.now();
+    if (now < dbTimeToMs(v.start_at)) throw new AppError(400, 'Chưa đến giờ mở lưu mã voucher này.');
+    if (now > dbTimeToMs(v.end_at)) throw new AppError(400, 'Mã voucher này đã hết hạn.');
 
     const dup = await voucherRepository.findUserVoucher(userId, voucherId, tx);
     if (dup) throw new AppError(409, 'Bạn đã lưu mã voucher này vào ví rồi.');
@@ -258,7 +258,9 @@ async function createAdminVoucher(body = {}, actor) {
   if (max_discount !== null && max_discount !== '' && Number(max_discount) <= 0) {
     throw new AppError(400, 'Mức giảm tối đa phải lớn hơn 0.');
   }
-  if (new Date(end_at) <= new Date(start_at)) {
+  const startAt = toSqlDateTime(start_at);
+  const endAt = toSqlDateTime(end_at);
+  if (endAt <= startAt) {
     throw new AppError(400, 'Thời gian kết thúc phải lớn hơn thời gian bắt đầu.');
   }
   if (Number(usage_limit) < 1 || Number(per_user_limit) < 1) {
@@ -277,8 +279,8 @@ async function createAdminVoucher(body = {}, actor) {
     min_order_value: Number(min_order_value),
     usage_limit: Number(usage_limit),
     per_user_limit: Number(per_user_limit),
-    start_at: toSqlDateTime(start_at),
-    end_at: toSqlDateTime(end_at),
+    start_at: startAt,
+    end_at: endAt,
   });
 
   await logAdminAudit({
