@@ -47,7 +47,6 @@ function OrderFlags({ order: o }) {
       {o.status === 'DELIVERY_FAILED' && Number(o.return_stock_pending) === 1 && <span className={`${flag} bg-orange-50 border-orange-300 text-orange-700`}>Hàng chưa về kho</span>}
       {Number(o.redelivery_count) > 0 && <span className={`${flag} bg-indigo-50 border-indigo-200 text-indigo-700`}>Giao lại lần {o.redelivery_count}</span>}
       {o.replacement_for_order_id && <span className={`${flag} bg-emerald-50 border-emerald-200 text-emerald-700`}>Đơn gửi bù</span>}
-      {Number(o.is_simulated) === 1 && <span className={`${flag} bg-slate-100 border-slate-200 text-slate-600`}>Mẫu</span>}
     </>
   );
 }

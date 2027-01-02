@@ -109,7 +109,7 @@ async function incrementTokenVersion(userId, exec = db) {
 async function getCustomerLoyaltyAggregates(userId, exec = db) {
   const [rows] = await exec.query(
     `SELECT COUNT(*) AS completed_orders, COALESCE(SUM(total_amount - partial_refund_amount), 0) AS total_spent
-     FROM orders WHERE user_id = ? AND status = 'COMPLETED' AND is_simulated = 0 AND replacement_for_order_id IS NULL`,
+     FROM orders WHERE user_id = ? AND status = 'COMPLETED' AND replacement_for_order_id IS NULL`,
     [userId]
   );
   return rows[0] || { completed_orders: 0, total_spent: 0 };

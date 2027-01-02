@@ -625,7 +625,7 @@ test('Deep Business Logic Audit: Paid card required for message, no past deliver
   assert.equal(retryVoucher.status, 200);
 
   // 4. Analytics profit & date-filter verification (UC24)
-  const dash = await req('GET', '/api/admin/analytics/dashboard?from=2025-01-01&to=2099-12-31&include_simulated=1', { token: adminToken });
+  const dash = await req('GET', '/api/admin/analytics/dashboard?from=2025-01-01&to=2099-12-31', { token: adminToken });
   assert.equal(dash.status, 200);
   assert.ok(Number(dash.json.data.summary.estimated_cogs) > 0);
   assert.ok(Number(dash.json.data.summary.gross_profit) > 0);
@@ -1940,11 +1940,14 @@ test('FIX setup: dedicated customer and enough stock', async () => {
   await db.query("UPDATE products SET stock = 500 WHERE item_type = 'gift'");
 });
 
-test('FIX-01 & FIX-25: admin screens hide simulated data by default and expose it on demand', async () => {
-  const real = await req('GET', '/api/orders/admin/all?limit=100', { token: adminToken });
-  assert.ok(real.json.data.every((o) => Number(o.is_simulated) === 0));
-  const all = await req('GET', '/api/orders/admin/all?limit=100&include_simulated=1', { token: adminToken });
-  assert.ok(all.json.pagination.total >= real.json.pagination.total + 30);
+test('FIX-01 & FIX-25: admin screens count the sample data like every other order', async () => {
+  const [orderCount] = await db.query('SELECT COUNT(*) AS n FROM orders');
+  const all = await req('GET', '/api/orders/admin/all?limit=100', { token: adminToken });
+  assert.equal(all.json.pagination.total, Number(orderCount[0].n));
+  const samples = await req('GET', '/api/orders/admin/all?limit=100&q=GC-SIM-', { token: adminToken });
+  assert.equal(samples.json.pagination.total, 30);
+  const totals = await req('GET', '/api/admin/analytics/dashboard', { token: adminToken });
+  assert.equal(totals.json.data.summary.total_orders, Number(orderCount[0].n));
 
   // Sample orders are spread over the last 30 days, never in the future, whatever time the seed runs
   const [wrongDates] = await db.query('SELECT COUNT(*) AS n FROM orders WHERE is_simulated = 1 AND (completed_at <= created_at OR updated_at < created_at)');
@@ -2004,11 +2007,12 @@ test('FIX-01 & FIX-25: admin screens hide simulated data by default and expose i
 
   const crm = await req('GET', '/api/admin/crm/customers?limit=5&page=1', { token: adminToken });
   assert.ok(crm.json.data.length <= 5);
-  assert.ok(crm.json.data.every((c) => !c.email.endsWith('.demo')));
+  const sampleCustomers = await req('GET', '/api/admin/crm/customers?q=sim_user_', { token: adminToken });
+  assert.equal(sampleCustomers.json.pagination.total, 10);
   const found = await req('GET', '/api/admin/crm/customers?q=fix29', { token: adminToken });
   assert.equal(found.json.pagination.total, 1);
   assert.equal(found.json.data[0].tier, 'Khách mới');
-  const vip = await req('GET', `/api/admin/crm/customers?include_simulated=1&limit=200&tier=${encodeURIComponent('VIP')}`, { token: adminToken });
+  const vip = await req('GET', `/api/admin/crm/customers?limit=200&tier=${encodeURIComponent('VIP')}`, { token: adminToken });
   assert.ok(vip.json.data.every((c) => c.tier === 'VIP'));
 });
 

@@ -48,7 +48,7 @@ function ReviewRow({ review: r, isAdmin, runAction, onOpenOrder, onRemove }) {
   );
 }
 
-export default function ReviewsTab({ initialLowRating, includeSimulated, simToggle, isAdmin, reloadKey, runAction, onError, onOpenOrder }) {
+export default function ReviewsTab({ initialLowRating, isAdmin, reloadKey, runAction, onError, onOpenOrder }) {
   const [rating, setRating] = useState('');
   const [unreplied, setUnreplied] = useState(initialLowRating);
   const [page, setPage] = useState(1);
@@ -63,7 +63,7 @@ export default function ReviewsTab({ initialLowRating, includeSimulated, simTogg
     }
   }, [initialLowRating]);
 
-  const params = { page, limit: 20, include_simulated: includeSimulated ? 1 : 0 };
+  const params = { page, limit: 20 };
   if (rating === 'low') params.max_rating = 3;
   else if (rating) params.rating = rating;
   if (unreplied) params.unreplied = 1;
@@ -80,7 +80,6 @@ export default function ReviewsTab({ initialLowRating, includeSimulated, simTogg
         <label className="min-h-[44px] px-3 inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white font-semibold text-slate-700 cursor-pointer">
           <input type="checkbox" checked={unreplied} onChange={(e) => { setUnreplied(e.target.checked); setPage(1); }} className="w-4 h-4 accent-brand-600" /> Chưa trả lời
         </label>
-        {simToggle}
       </div>
       <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
         {!rows && <li><Empty>Đang tải đánh giá...</Empty></li>}

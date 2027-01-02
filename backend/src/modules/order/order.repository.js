@@ -384,9 +384,6 @@ async function findAdminOrders({ filters, todayVn, staleCutoff, sort, limit, off
   const conds = [];
   const params = [];
 
-  if (String(filters.include_simulated ?? '0') !== '1') {
-    conds.push('o.is_simulated = 0');
-  }
   if (filters.status) {
     conds.push('o.status = ?');
     params.push(String(filters.status));
@@ -715,17 +712,17 @@ async function getAdminActionQueueCounts({ todayVn, staleCutoff }, exec = db) {
                 COUNT(CASE WHEN return_stock_pending = 1 THEN 1 END) AS return_stock_pending,
                 COUNT(CASE WHEN ${OVERDUE_SQL} THEN 1 END) AS overdue,
                 COUNT(CASE WHEN status = 'PENDING_CONFIRMATION' AND created_at <= ? THEN 1 END) AS stale_confirmation
-         FROM orders WHERE is_simulated = 0`,
+         FROM orders`,
         [todayVn, staleCutoff]
       ),
       exec.query(
         `SELECT COUNT(*) AS n FROM return_requests rr JOIN orders o ON rr.order_id = o.id LEFT JOIN orders ro ON rr.replacement_order_id = ro.id
-         WHERE o.is_simulated = 0 AND (rr.status IN ('PENDING', 'APPROVED')
-           OR (rr.status = 'REPLACED' AND (ro.status = 'CANCELLED' OR (ro.status = 'DELIVERY_FAILED' AND ro.return_stock_pending = 0))))`
+         WHERE rr.status IN ('PENDING', 'APPROVED')
+           OR (rr.status = 'REPLACED' AND (ro.status = 'CANCELLED' OR (ro.status = 'DELIVERY_FAILED' AND ro.return_stock_pending = 0)))`
       ),
       exec.query(
-        `SELECT COUNT(*) AS n FROM reviews r JOIN orders o ON r.order_id = o.id
-         WHERE o.is_simulated = 0 AND r.rating <= 3 AND (r.admin_reply IS NULL OR r.admin_reply = '')`
+        `SELECT COUNT(*) AS n FROM reviews r
+         WHERE r.rating <= 3 AND (r.admin_reply IS NULL OR r.admin_reply = '')`
       ),
       exec.query('SELECT COUNT(*) AS n FROM products WHERE is_active = 1 AND stock <= COALESCE(low_stock_threshold, 5)'),
     ])

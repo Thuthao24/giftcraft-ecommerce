@@ -19,7 +19,7 @@ function CustomerOrders({ customer, onClose, onOpenOrder, onError }) {
             <li key={o.id}>
               <button type="button" onClick={() => onOpenOrder(o.id)} className="w-full min-h-[56px] py-2 flex justify-between items-center gap-3 text-left text-xs hover:bg-slate-50">
                 <span className="min-w-0">
-                  <span className="block font-semibold text-brand-700">{o.order_code}{Number(o.is_simulated) ? ' (mẫu)' : ''}</span>
+                  <span className="block font-semibold text-brand-700">{o.order_code}</span>
                   <span className="text-slate-600">{formatDateTimeVN(o.created_at)}, {getPaymentStatusMeta(o.payment_status).label}</span>
                 </span>
                 <span className="text-right shrink-0">
@@ -74,14 +74,14 @@ function StaffPanel({ reloadKey, runAction, onError }) {
   );
 }
 
-export default function CrmTab({ includeSimulated, simToggle, reloadKey, runAction, onError, onOpenOrder }) {
+export default function CrmTab({ reloadKey, runAction, onError, onOpenOrder }) {
   const [query, setQuery] = useState('');
   const [tier, setTier] = useState('');
   const [page, setPage] = useState(1);
   const [viewing, setViewing] = useState(null);
   const [locking, setLocking] = useState(null);
   const q = useDebounced(query.trim());
-  const { rows, pagination } = useAdminList('/admin/crm/customers', { q, tier, page, limit: 20, include_simulated: includeSimulated ? 1 : 0 }, reloadKey, onError);
+  const { rows, pagination } = useAdminList('/admin/crm/customers', { q, tier, page, limit: 20 }, reloadKey, onError);
 
   const toggleLock = (c) =>
     runAction(() => api.patch(`/admin/crm/customers/${c.id}/lock`, { is_locked: !Number(c.is_locked) }), `Đã ${Number(c.is_locked) ? 'mở khóa' : 'khóa'} tài khoản ${c.email}.`);
@@ -98,7 +98,6 @@ export default function CrmTab({ includeSimulated, simToggle, reloadKey, runActi
           <option value="">Mọi hạng</option>
           {TIERS.map((t) => <option key={t}>{t}</option>)}
         </select>
-        {simToggle}
       </div>
 
       <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">

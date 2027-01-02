@@ -10,7 +10,7 @@ router.post('/', requireAuth, reviewController.submitReview);
 // FIX-24: Customer edits own review once within 7 days
 router.put('/:id', requireAuth, reviewController.editReview);
 
-// UC06 + FIX-24: Admin/staff list reviews with star / unreplied filters (simulated orders hidden by default)
+// UC06 + FIX-24: Admin/staff list reviews with star / unreplied filters
 router.get('/admin', requireAuth, requireRole('admin', 'staff'), reviewController.listAdminReviews);
 
 // UC06: Admin hide/show or reply to review (AUD-12: strict enum validation)

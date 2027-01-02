@@ -95,7 +95,6 @@ async function editReview(userId, rawId, body = {}) {
 }
 
 async function listAdminReviews(query = {}) {
-  const includeSimulated = String(query.include_simulated || '0') === '1';
   let rating = null;
   if (query.rating) {
     rating = Number(query.rating);
@@ -112,7 +111,6 @@ async function listAdminReviews(query = {}) {
   const offset = (page - 1) * limit;
 
   const { rows, total } = await reviewRepository.findAdminReviews({
-    includeSimulated,
     rating,
     maxRating,
     unreplied,

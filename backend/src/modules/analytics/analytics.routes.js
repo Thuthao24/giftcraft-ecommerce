@@ -10,7 +10,7 @@ router.get('/dashboard', requireAuth, requireRole('admin'), analyticsController.
 // UC24: Low stock alerts (uses per-product low_stock_threshold by default, or explicit ?threshold=)
 router.get('/low-stock', requireAuth, requireRole('admin'), analyticsController.getLowStock);
 
-// UC24: Export revenue & profit report as CSV (respects include_simulated=0 default, date_basis & from/to)
+// UC24: Export revenue & profit report as CSV (respects date_basis & from/to)
 router.get('/export-csv', requireAuth, requireRole('admin'), analyticsController.exportCsv);
 
 module.exports = router;

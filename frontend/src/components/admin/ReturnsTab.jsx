@@ -79,8 +79,8 @@ function ApproveDialog({ request, onSaved, onClose }) {
   );
 }
 
-export default function ReturnsTab({ products, includeSimulated, simToggle, reloadKey, runAction, onError, onOpenOrder, onRefund, refundLoading }) {
-  const { rows } = useAdminList('/returns/admin', { include_simulated: includeSimulated ? 1 : 0 }, reloadKey, onError);
+export default function ReturnsTab({ products, reloadKey, runAction, onError, onOpenOrder, onRefund, refundLoading }) {
+  const { rows } = useAdminList('/returns/admin', {}, reloadKey, onError);
   const [filter, setFilter] = useState('open');
   const [rejecting, setRejecting] = useState(null);
   const [approving, setApproving] = useState(null);
@@ -95,7 +95,6 @@ export default function ReturnsTab({ products, includeSimulated, simToggle, relo
         {FILTERS.map((f) => (
           <Button key={f.key} kind={filter === f.key ? 'primary' : 'plain'} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>{f.label} ({inFilter(f).length})</Button>
         ))}
-        {simToggle}
       </div>
       <ul className="bg-white rounded-2xl border border-slate-200 divide-y divide-slate-100">
         {!rows && <li><Empty>Đang tải yêu cầu...</Empty></li>}

@@ -162,7 +162,6 @@ export function SmtpCheckModal({ open, onClose, smtpConfigured, mailLikelyBlocke
 export default function DashboardTab({
   dash,
   actionCounts,
-  simToggle,
   dateBasis,
   onDateBasisChange,
   dateFrom,
@@ -205,7 +204,6 @@ export default function DashboardTab({
       {/* FIX-01 & FIX-10 Control Bar */}
       <div className="bg-white p-4 rounded-2xl border border-slate-200 space-y-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100">
-          {simToggle}
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="dash-date-basis" className="font-semibold text-slate-600 flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5 text-brand-600" aria-hidden="true" />

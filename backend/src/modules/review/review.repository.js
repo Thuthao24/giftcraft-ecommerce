@@ -88,10 +88,9 @@ async function updateCustomerReviewOnce(id, input, exec = db) {
   return Number(upd.affectedRows || 0);
 }
 
-async function findAdminReviews({ includeSimulated, rating, maxRating, unreplied, limit, offset }, exec = db) {
+async function findAdminReviews({ rating, maxRating, unreplied, limit, offset }, exec = db) {
   const conds = [];
   const params = [];
-  if (!includeSimulated) conds.push('o.is_simulated = 0');
   if (rating !== null) {
     conds.push('r.rating = ?');
     params.push(rating);
@@ -110,7 +109,7 @@ async function findAdminReviews({ includeSimulated, rating, maxRating, unreplied
 
   const [countRows] = await exec.query(`SELECT COUNT(*) AS total ${fromSql}`, params);
   const [rows] = await exec.query(
-    `SELECT r.*, u.full_name, p.name AS product_name, o.order_code, o.is_simulated
+    `SELECT r.*, u.full_name, p.name AS product_name, o.order_code
      ${fromSql} ORDER BY r.id DESC LIMIT ${limit} OFFSET ${offset}`,
     params
   );

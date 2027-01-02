@@ -29,7 +29,6 @@ export default function AdminDashboardPage() {
   const [reloadKey, setReloadKey] = useState(0);
 
   // Shared real-data toggle & dashboard date filters
-  const [includeSimulated, setIncludeSimulated] = useState(false);
   const [dateBasis, setDateBasis] = useState('completed');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -60,7 +59,7 @@ export default function AdminDashboardPage() {
     const load = async (url, apply, params) => apply((await api.get(url, params ? { params } : undefined)).data);
     const requests = [load('/orders/admin/notifications', (d) => setActionCounts(d.data.action_counts || {}), { limit: 1 })];
     if (tab === 'dashboard') {
-      const params = { include_simulated: includeSimulated ? 1 : 0, date_basis: dateBasis };
+      const params = { date_basis: dateBasis };
       const from = overrides.from ?? dateFrom;
       const to = overrides.to ?? dateTo;
       if (from) params.from = from;
@@ -135,7 +134,7 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     loadAll();
-  }, [tab, includeSimulated, dateBasis]);
+  }, [tab, dateBasis]);
 
   useEffect(() => {
     if (orderIdParam && Number(orderIdParam) > 0) {
@@ -160,14 +159,14 @@ export default function AdminDashboardPage() {
   const exportCsv = async () => {
     setErr('');
     try {
-      const params = { include_simulated: includeSimulated ? 1 : 0, date_basis: dateBasis };
+      const params = { date_basis: dateBasis };
       if (dateFrom) params.from = dateFrom;
       if (dateTo) params.to = dateTo;
       const res = await api.get('/admin/analytics/export-csv', { params, responseType: 'blob' });
       const url = URL.createObjectURL(res.data);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `giftcraft-revenue-report${includeSimulated ? '-all' : '-real'}.csv`;
+      a.download = 'giftcraft-revenue-report.csv';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
@@ -177,25 +176,6 @@ export default function AdminDashboardPage() {
 
   const tabBadges = tabBadgeCounts(actionCounts);
   const currentNavMeta = ADMIN_NAV_ITEMS.find((x) => x.key === tab) || ADMIN_NAV_ITEMS[0];
-
-  const simToggleControl = (
-    <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 cursor-pointer select-none text-xs font-semibold text-slate-700 hover:bg-slate-100 transition">
-      <input
-        type="checkbox"
-        checked={includeSimulated}
-        onChange={(e) => setIncludeSimulated(e.target.checked)}
-        className="w-4 h-4 rounded accent-brand-600"
-      />
-      <span>Bao gồm dữ liệu mẫu (mô phỏng)</span>
-      <span
-        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-          includeSimulated ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-700'
-        }`}
-      >
-        {includeSimulated ? 'Đang bật mẫu' : 'Chỉ dữ liệu thật'}
-      </span>
-    </label>
-  );
 
   return (
     <div className="gc-admin max-w-7xl mx-auto px-3 sm:px-6 py-6 sm:py-8">
@@ -281,7 +261,6 @@ export default function AdminDashboardPage() {
         <DashboardTab
           dash={dash}
           actionCounts={actionCounts}
-          simToggle={simToggleControl}
           dateBasis={dateBasis}
           onDateBasisChange={setDateBasis}
           dateFrom={dateFrom}
@@ -298,8 +277,6 @@ export default function AdminDashboardPage() {
       {tab === 'orders' && (
         <OrdersTab
           isAdmin={isAdmin}
-          includeSimulated={includeSimulated}
-          simToggle={simToggleControl}
           actionCounts={actionCounts}
           reloadKey={reloadKey}
           queueRequest={queueRequest}
@@ -334,15 +311,13 @@ export default function AdminDashboardPage() {
       )}
       {tab === 'vouchers' && <VoucherTab reloadKey={reloadKey} runAction={runAction} onError={setErr} />}
       {tab === 'crm' && (
-        <CrmTab includeSimulated={includeSimulated} simToggle={simToggleControl} reloadKey={reloadKey} runAction={runAction} onError={setErr} onOpenOrder={openOrderDetail} />
+        <CrmTab reloadKey={reloadKey} runAction={runAction} onError={setErr} onOpenOrder={openOrderDetail} />
       )}
       {tab === 'shipping' && <ShippingTab reloadKey={reloadKey} runAction={runAction} onError={setErr} />}
       {tab === 'rules' && <RulesTab reloadKey={reloadKey} runAction={runAction} onError={setErr} />}
       {tab === 'reviews' && (
         <ReviewsTab
           initialLowRating={searchParams.get('rating') === 'low'}
-          includeSimulated={includeSimulated}
-          simToggle={simToggleControl}
           isAdmin={isAdmin}
           reloadKey={reloadKey}
           runAction={runAction}
@@ -352,8 +327,6 @@ export default function AdminDashboardPage() {
       )}
       {tab === 'returns' && (
         <ReturnsTab
-          includeSimulated={includeSimulated}
-          simToggle={simToggleControl}
           products={products}
           reloadKey={reloadKey}
           runAction={runAction}

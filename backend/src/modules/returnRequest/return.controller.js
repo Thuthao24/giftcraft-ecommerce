@@ -33,7 +33,7 @@ async function updateReturnBank(req, res, next) {
 
 async function listAdminReturnRequests(req, res, next) {
   try {
-    const rows = await returnService.listAdminReturnRequests({ includeSimulated: req.query.include_simulated });
+    const rows = await returnService.listAdminReturnRequests();
     res.json({ success: true, data: rows });
   } catch (err) {
     next(err);

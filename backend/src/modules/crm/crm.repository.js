@@ -9,10 +9,9 @@ const TIER_CONDITIONS = {
   'Khách mới': `NOT ${IS_LOYAL}`,
 };
 
-async function findCustomers({ includeSimulated, q, tier, limit, offset }, exec = db) {
+async function findCustomers({ q, tier, limit, offset }, exec = db) {
   const conds = ["u.role = 'customer'"];
   const params = [];
-  if (!includeSimulated) conds.push("LOWER(u.email) NOT LIKE 'sim_user_%@giftcraft.demo'");
   if (q) {
     conds.push('(LOWER(u.full_name) LIKE ? OR LOWER(u.email) LIKE ? OR u.phone LIKE ?)');
     params.push(`%${q}%`, `%${q}%`, `%${q}%`);
@@ -23,7 +22,7 @@ async function findCustomers({ includeSimulated, q, tier, limit, offset }, exec 
         COALESCE(SUM(CASE WHEN o.status = 'COMPLETED' THEN o.total_amount - o.partial_refund_amount ELSE 0 END), 0) AS total_spent,
         MAX(o.created_at) AS last_order_at
       FROM users u
-      LEFT JOIN orders o ON o.user_id = u.id ${includeSimulated ? '' : 'AND o.is_simulated = 0'}
+      LEFT JOIN orders o ON o.user_id = u.id
       WHERE ${conds.join(' AND ')}
       GROUP BY u.id, u.full_name, u.email, u.phone, u.is_locked, u.created_at
     ) c ${tier ? `WHERE ${TIER_CONDITIONS[tier]}` : ''}`;
@@ -41,7 +40,7 @@ async function findCustomers({ includeSimulated, q, tier, limit, offset }, exec 
 
 async function findCustomerOrders(customerId, exec = db) {
   const [rows] = await exec.query(
-    `SELECT id, order_code, status, payment_method, payment_status, refund_status, total_amount, recipient_name, is_simulated, created_at
+    `SELECT id, order_code, status, payment_method, payment_status, refund_status, total_amount, recipient_name, created_at
      FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50`,
     [customerId]
   );

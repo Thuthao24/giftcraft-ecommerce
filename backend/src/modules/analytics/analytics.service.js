@@ -56,9 +56,8 @@ function buildDailyTrend(rows, { from, to }) {
 
 function normalizeFilter(query = {}) {
   const { from, to } = query;
-  const includeSimulated = String(query.include_simulated || '0') === '1';
   const dateBasis = String(query.date_basis || 'completed') === 'created' ? 'created' : 'completed';
-  return { from, to, includeSimulated, dateBasis };
+  return { from, to, dateBasis };
 }
 
 async function getDashboard(query) {
@@ -95,7 +94,6 @@ async function getDashboard(query) {
       from: filter.from || null,
       to: filter.to || null,
       date_basis: filter.dateBasis,
-      include_simulated: filter.includeSimulated ? 1 : 0,
     },
     summary: {
       total_orders: totalOrders,

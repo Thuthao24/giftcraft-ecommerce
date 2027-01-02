@@ -119,17 +119,15 @@ async function findOrderComboItemsPricing(orderComboId, exec = db) {
   return rows;
 }
 
-async function listAdminReturnRequests(includeSimulated, exec = db) {
-  const whereSql = includeSimulated ? '' : 'WHERE o.is_simulated = 0';
+async function listAdminReturnRequests(exec = db) {
   const [rows] = await exec.query(
-    `SELECT rr.*, o.order_code, o.total_amount, o.subtotal, o.discount_amount, o.payment_method, o.payment_status, o.refund_status, o.is_simulated,
+    `SELECT rr.*, o.order_code, o.total_amount, o.subtotal, o.discount_amount, o.payment_method, o.payment_status, o.refund_status,
             o.replacement_for_order_id, u.full_name, u.email, u.phone, ro.order_code AS replacement_order_code, ro.status AS replacement_order_status,
             ro.return_stock_pending AS replacement_return_pending
      FROM return_requests rr
      JOIN orders o ON rr.order_id = o.id
      JOIN users u ON rr.user_id = u.id
      LEFT JOIN orders ro ON rr.replacement_order_id = ro.id
-     ${whereSql}
      ORDER BY rr.id DESC`
   );
   return rows;

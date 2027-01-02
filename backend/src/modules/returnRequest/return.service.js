@@ -268,8 +268,8 @@ async function updateReturnBank({ rawId, body, user }) {
 }
 
 // UC25: Admin list all return/complaint requests
-async function listAdminReturnRequests({ includeSimulated }) {
-  const rows = await returnRepo.listAdminReturnRequests(String(includeSimulated || '0') === '1', db);
+async function listAdminReturnRequests() {
+  const rows = await returnRepo.listAdminReturnRequests(db);
   for (const row of rows) {
     row.replacement_failed = replacementFailed(row, {
       status: row.replacement_order_status,

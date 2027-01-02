@@ -1142,8 +1142,6 @@ export function useOrderOperations({ productsById, isAdmin, runAction, onError, 
 
 export default function OrdersTab({
   isAdmin,
-  includeSimulated,
-  simToggle,
   actionCounts,
   reloadKey,
   queueRequest,
@@ -1204,7 +1202,6 @@ export default function OrdersTab({
     const params = {
       page: orderPage,
       limit: 30,
-      include_simulated: includeSimulated ? 1 : 0,
       sort: orderSort,
     };
     if (orderSearchQuery) params.q = orderSearchQuery;
@@ -1246,14 +1243,13 @@ export default function OrdersTab({
     orderSearchQuery,
     orderSlotFilter,
     orderSort,
-    includeSimulated,
     reloadKey,
   ]);
 
   // Clear batch selection when filters change
   useEffect(() => {
     setSelectedOrderIds([]);
-  }, [orderPage, orderStatusFilter, orderQuickChip, orderSearchQuery, orderSlotFilter, orderSort, includeSimulated]);
+  }, [orderPage, orderStatusFilter, orderQuickChip, orderSearchQuery, orderSlotFilter, orderSort]);
 
   const visibleOrders = useMemo(() => {
     if (orderQuickChip === 'return_pending') {
@@ -1315,7 +1311,6 @@ export default function OrdersTab({
               );
             })}
           </div>
-          {simToggle}
         </div>
 
         <div className="grid grid-cols-2 lg:grid-cols-12 gap-2.5 items-center [&>*]:min-w-0">

@@ -12,13 +12,10 @@ function resolveDateExpr(dateBasis) {
     : 'COALESCE(o.completed_at, o.updated_at, o.created_at)';
 }
 
-function buildOrderFilter({ from, to, dateBasis = 'completed', includeSimulated = false } = {}) {
+function buildOrderFilter({ from, to, dateBasis = 'completed' } = {}) {
   const dateExpr = resolveDateExpr(dateBasis);
   const conds = [];
   const params = [];
-  if (!includeSimulated) {
-    conds.push('o.is_simulated = 0');
-  }
   // Admin picks calendar days in Vietnam time; the database stores UTC
   const fromUtc = vnDayToSqlUtc(from);
   const toUtc = vnDayToSqlUtc(to, true);

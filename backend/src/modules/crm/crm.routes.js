@@ -5,7 +5,7 @@ const crmController = require('./crm.controller');
 const router = express.Router();
 router.use(requireAuth, requireRole('admin'));
 
-// UC20 + FIX-25: CRM list with search, tier filter and pagination (FIX-01 hides simulated users/orders by default)
+// UC20 + FIX-25: CRM list with search, tier filter and pagination
 router.get('/customers', crmController.listCustomers);
 
 // FIX-25: order history of one customer

@@ -7,7 +7,6 @@ const crmRepository = require('./crm.repository');
 const VALID_TIERS = new Set(Object.keys(crmRepository.TIER_CONDITIONS));
 
 async function listCustomers(query = {}) {
-  const includeSimulated = String(query.include_simulated || '0') === '1';
   const q = String(query.q || '').trim().toLowerCase();
   const tier = String(query.tier || '').trim();
   if (tier && !VALID_TIERS.has(tier)) {
@@ -19,7 +18,6 @@ async function listCustomers(query = {}) {
   const offset = (page - 1) * limit;
 
   const { rows, total } = await crmRepository.findCustomers({
-    includeSimulated,
     q,
     tier,
     limit,

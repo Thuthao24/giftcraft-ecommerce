@@ -1085,13 +1085,12 @@ async function triggerExpireUnpaidVnpayOrders() {
   return expired;
 }
 
-// UC18 & FIX-09: Admin list orders with simulated isolation, search, warehouse priority filters & sorting
+// UC18 & FIX-09: Admin list orders with search, warehouse priority filters & sorting
 async function listAdminOrders({ query, userRole }) {
   await expireUnpaidVnpayOrders();
   const {
     status,
     q,
-    include_simulated = '0',
     urgent_today,
     hide_price,
     delivery_slot,
@@ -1115,7 +1114,6 @@ async function listAdminOrders({ query, userRole }) {
       filters: {
         status,
         q,
-        include_simulated,
         urgent_today,
         hide_price,
         delivery_slot,
