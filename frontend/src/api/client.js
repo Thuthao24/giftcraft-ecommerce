@@ -66,6 +66,12 @@ api.interceptors.response.use(
   }
 );
 
+// Rate limit replies say why and how long to wait; anything else is most likely the connection
+export function loadErrorMessage(err, what) {
+  if (err?.response?.status === 429 && err.response.data?.message) return err.response.data.message;
+  return `Chưa tải được ${what}. Kiểm tra kết nối mạng rồi tải lại trang nhé.`;
+}
+
 export function formatVND(amount) {
   return `${Number(amount || 0).toLocaleString('vi-VN')}đ`;
 }

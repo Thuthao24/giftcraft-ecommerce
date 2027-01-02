@@ -49,6 +49,11 @@ async function req(method, path, { body, token, headers = {} } = {}) {
   return { status: res.status, json, text, headers: res.headers };
 }
 
+async function backdateOrder(orderId, minutes) {
+  const past = new Date(Date.now() - minutes * 60000).toISOString().replace('T', ' ').slice(0, 19);
+  await db.query('UPDATE orders SET created_at = ? WHERE id = ?', [past, orderId]);
+}
+
 async function registerWithGmailOtp(payload) {
   const fullPayload = { phone: '0901234567', ...payload };
   const reqOtp = await req('POST', '/api/auth/register/request-otp', { body: fullPayload });
@@ -295,8 +300,14 @@ test('TC17–TC20: Atomic custom box order, anti-price-tampering, VNPay callback
   const failQs = `${vnpay.buildSignData(failParams)}&vnp_SecureHash=${failHash}`;
   const cbFail = await req('GET', `/api/payments/vnpay/return?${failQs}`);
   assert.equal(cbFail.status, 200);
-  assert.equal(cbFail.json.data.order.status, 'PAYMENT_FAILED');
+  // FIX-33: the order survives a cancelled payment until its 15 minutes are over
+  assert.equal(cbFail.json.data.order.status, 'PENDING_PAYMENT');
+  assert.equal(cbFail.json.data.order.can_pay, true);
+  const [heldBox] = await db.query('SELECT stock FROM products WHERE id = ?', [box.id]);
+  assert.equal(heldBox[0].stock, beforeBox[0].stock - 1);
 
+  await backdateOrder(orderRes.json.data.order.id, 18);
+  assert.equal((await req('GET', '/api/health')).status, 200);
   const [restoredBox] = await db.query('SELECT stock FROM products WHERE id = ?', [box.id]);
   const [restoredGift] = await db.query('SELECT stock FROM products WHERE id = ?', [gift.id]);
   assert.equal(restoredBox[0].stock, beforeBox[0].stock);
@@ -1658,8 +1669,12 @@ test('VNPay Sandbox Standardization (IPv4, GMT+7 ExpireDate), Demo Signing Endpo
   assert.ok(retryOk.json.data.payment_url.includes(ord1.json.data.txn_ref));
 
   // Complete payment via sandbox-complete (00) -> signed return URL passes real HMAC-SHA512 /vnpay/return -> PAID & CONFIRMED!
+  const signBody = { vnp_TxnRef: ord1.json.data.txn_ref, vnp_BankCode: 'NCB', vnp_ResponseCode: '00' };
+  assert.equal((await req('POST', '/api/payments/vnpay/sandbox-complete', { body: signBody })).status, 401);
+  assert.equal((await req('POST', '/api/payments/vnpay/sandbox-complete', { token: secondCustomerToken, body: signBody })).status, 403);
   const signOk = await req('POST', '/api/payments/vnpay/sandbox-complete', {
-    body: { vnp_TxnRef: ord1.json.data.txn_ref, vnp_BankCode: 'NCB', vnp_ResponseCode: '00' },
+    token: customerToken,
+    body: signBody,
   });
   assert.equal(signOk.status, 200);
   const returnQueryOk = signOk.json.data.return_url.split('?')[1];
@@ -1675,7 +1690,7 @@ test('VNPay Sandbox Standardization (IPv4, GMT+7 ExpireDate), Demo Signing Endpo
   });
   assert.equal(retryAfterPaid.status, 400);
 
-  // 3. Second VNPay order cancelled via sandbox-complete (24) -> PAYMENT_FAILED & exact stock restored!
+  // 3. Second VNPay order cancelled via sandbox-complete (24) -> still payable, released with exact stock at the deadline
   const [stBeforeFail] = await db.query('SELECT stock FROM products WHERE id = 8');
   const ord2 = await req('POST', '/api/orders', {
     token: customerToken,
@@ -1691,6 +1706,7 @@ test('VNPay Sandbox Standardization (IPv4, GMT+7 ExpireDate), Demo Signing Endpo
   });
   assert.equal(ord2.status, 201);
   const signCancel = await req('POST', '/api/payments/vnpay/sandbox-complete', {
+    token: customerToken,
     body: { vnp_TxnRef: ord2.json.data.txn_ref, vnp_BankCode: 'NCB', vnp_ResponseCode: '24' },
   });
   assert.equal(signCancel.status, 200);
@@ -1698,7 +1714,9 @@ test('VNPay Sandbox Standardization (IPv4, GMT+7 ExpireDate), Demo Signing Endpo
   const cbCancel = await req('GET', `/api/payments/vnpay/return?${returnQueryCancel}`);
   assert.equal(cbCancel.status, 200);
   assert.equal(cbCancel.json.data.payment_status, 'FAILED');
-  assert.equal(cbCancel.json.data.order.status, 'PAYMENT_FAILED');
+  assert.equal(cbCancel.json.data.order.status, 'PENDING_PAYMENT');
+  await backdateOrder(ord2.json.data.order.id, 18);
+  assert.equal((await req('GET', '/api/health')).status, 200);
 
   const [stAfterFail] = await db.query('SELECT stock FROM products WHERE id = 8');
   assert.equal(Number(stAfterFail[0].stock), Number(stBeforeFail[0].stock));
@@ -1940,12 +1958,16 @@ test('FIX-01 & FIX-25: admin screens hide simulated data by default and expose i
 test('FIX-03: an unpaid VNPay order older than 15 minutes is released by the health ping', async () => {
   const before = await stockOf(12);
   const placed = await placeOrder({ items: [{ product_id: 12, quantity: 2 }], payment_method: 'VNPAY' });
-  const session = await req('GET', `/api/payments/vnpay/session/${placed.txn_ref}`);
+  const session = await req('GET', `/api/payments/vnpay/session/${placed.txn_ref}`, { token: fixUser.token });
+  assert.equal(session.status, 200);
   assert.ok(session.json.data.remaining_seconds > 800 && session.json.data.remaining_seconds <= 900);
   assert.equal(await stockOf(12), before - 2);
 
-  const old = new Date(Date.now() - 16 * 60000).toISOString().replace('T', ' ').slice(0, 19);
-  await db.query('UPDATE orders SET created_at = ? WHERE id = ?', [old, placed.order.id]);
+  // Two extra minutes let a payment made in the last seconds reach the shop
+  await backdateOrder(placed.order.id, 16);
+  assert.equal((await req('GET', '/api/health')).status, 200);
+  assert.equal(await stockOf(12), before - 2);
+  await backdateOrder(placed.order.id, 18);
   assert.equal((await req('GET', '/api/health')).status, 200);
   assert.equal(await stockOf(12), before);
   const [rows] = await db.query('SELECT status FROM orders WHERE id = ?', [placed.order.id]);
@@ -2014,14 +2036,16 @@ test('FIX-05, FIX-10 & FIX-22: failed delivery waits for the parcel, refund and 
   assert.equal(noTracking.status, 400);
   await advance(oid, 'SHIPPING', 'DELIVERY_FAILED');
   assert.equal(await stockOf(13), afterSale);
-  const again = await req('POST', '/api/vouchers/validate', { token: fixUser.token, body: { code: 'ONCE1', subtotal: 100000 } });
-  assert.equal(again.status, 200);
+  // FIX-62: the parcel can still go out again, so nobody else may take this single-use voucher yet
+  const checkVoucher = () => req('POST', '/api/vouchers/validate', { token: fixUser.token, body: { code: 'ONCE1', subtotal: 100000 } });
+  assert.equal((await checkVoucher()).status, 400);
 
   const tooMuch = await req('POST', `/api/orders/admin/${oid}/confirm-return-receipt`, { token: adminToken, body: { restock_items: [{ product_id: 13, quantity: 3 }] } });
   assert.equal(tooMuch.status, 400);
   const receipt = await req('POST', `/api/orders/admin/${oid}/confirm-return-receipt`, { token: adminToken, body: { restock_items: [{ product_id: 13, quantity: 1 }], damaged_note: '1 món vỡ' } });
   assert.equal(receipt.status, 200);
   assert.equal(await stockOf(13), afterSale + 1);
+  assert.equal((await checkVoucher()).status, 200);
 
   // Re-sending the same status must not queue the same parcel for restocking again
   await advance(oid, 'DELIVERY_FAILED');
@@ -2253,4 +2277,1416 @@ test('FIX-29: staff can process orders but never sees cost, profit, CRM or refun
   }
   assert.equal((await req('POST', `/api/orders/admin/${placed.order.id}/complete-refund`, { token: staff, body: {} })).status, 403);
   assert.equal((await req('PUT', '/api/admin/products/1', { token: staff, body: { price: 1 } })).status, 403);
+});
+
+// ---------------------------------------------------------------------------
+// Second review (FIX-31, FIX-32)
+// ---------------------------------------------------------------------------
+async function orderRow(orderId) {
+  const [rows] = await db.query('SELECT * FROM orders WHERE id = ?', [orderId]);
+  return rows[0];
+}
+
+async function paymentRows(orderId) {
+  const [rows] = await db.query('SELECT provider, status, response_code FROM payments WHERE order_id = ? ORDER BY id', [orderId]);
+  return rows.map((r) => `${r.provider}:${r.status}:${r.response_code}`);
+}
+
+async function placeSwitchedToCod() {
+  const placed = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], payment_method: 'VNPAY' });
+  assert.equal((await req('POST', `/api/orders/${placed.order.id}/switch-to-cod`, { token: fixUser.token })).status, 200);
+  return placed;
+}
+
+test('FIX-31: a VNPay payment after switching to COD makes the order prepaid, never free', async () => {
+  for (const path of [[], ['CONFIRMED'], ['CONFIRMED', 'PACKING'], ['CONFIRMED', 'PACKING', 'SHIPPING']]) {
+    const placed = await placeSwitchedToCod();
+    const oid = placed.order.id;
+    await advance(oid, ...path);
+    const stock = await stockOf(18);
+
+    const res = await payVnpay(placed);
+    assert.equal(res.json.data.payment_status, 'SUCCESS');
+    const order = await orderRow(oid);
+    assert.deepEqual(
+      [order.payment_method, order.payment_status, order.refund_status, order.status],
+      ['VNPAY', 'PAID', 'NONE', path.at(-1) || 'CONFIRMED']
+    );
+    assert.deepEqual(await paymentRows(oid), ['VNPAY:SUCCESS:00']);
+    assert.equal(await stockOf(18), stock);
+
+    // The gateway reports the same payment twice (return + IPN): nothing may change
+    assert.equal((await payVnpay(placed)).json.data.already_processed, true);
+    const [bells] = await db.query("SELECT message FROM admin_notifications WHERE order_id = ? AND type = 'COD_PAID_ONLINE'", [oid]);
+    assert.equal(bells.length, 1);
+    if (path.at(-1) === 'SHIPPING') assert.match(bells[0].message, /đơn vị vận chuyển/);
+    assert.equal((await req('POST', `/api/orders/admin/${oid}/complete-refund`, { token: adminToken, body: {} })).status, 400);
+  }
+});
+
+test('FIX-31: cash collected and VNPay paid later means the extra payment is refunded and the sale stays', async () => {
+  const placed = await placeSwitchedToCod();
+  const oid = placed.order.id;
+  await advance(oid, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+
+  assert.equal((await payVnpay(placed)).json.data.late_payment_needs_refund, true);
+  assert.equal((await orderRow(oid)).refund_status, 'PENDING_REFUND');
+  assert.equal((await payVnpay(placed)).json.data.already_processed, true);
+
+  const refund = await req('POST', `/api/orders/admin/${oid}/complete-refund`, { token: adminToken, body: {} });
+  assert.equal(refund.status, 200, refund.text);
+  const order = await orderRow(oid);
+  assert.deepEqual([order.status, order.payment_status, order.refund_status], ['COMPLETED', 'PAID', 'REFUNDED']);
+  assert.deepEqual(await paymentRows(oid), ['VNPAY:REFUNDED:REFUNDED_MANUAL', 'COD:SUCCESS:COD_PAID']);
+});
+
+test('FIX-31: paying after the switched order was cancelled still goes to the refund queue', async () => {
+  const placed = await placeSwitchedToCod();
+  const oid = placed.order.id;
+  assert.equal((await req('POST', `/api/orders/${oid}/cancel`, { token: fixUser.token, body: {} })).status, 200);
+  assert.equal((await payVnpay(placed)).json.data.late_payment_needs_refund, true);
+  assert.equal((await req('POST', `/api/orders/admin/${oid}/complete-refund`, { token: adminToken, body: {} })).status, 200);
+  const order = await orderRow(oid);
+  assert.deepEqual([order.status, order.payment_status, order.refund_status], ['CANCELLED', 'REFUNDED', 'REFUNDED']);
+});
+
+test('FIX-32: people sharing one network are not blocked by each other', async () => {
+  const express = require('express');
+  const jwt = require('jsonwebtoken');
+  const env = require('../src/config/env');
+  const { applyRateLimits } = require('../src/middlewares/rateLimit.middleware');
+
+  const mini = express();
+  mini.use(express.json());
+  applyRateLimits(mini, { account: 6, guestIp: 25, credentialFailures: 3, orders: 2 });
+  mini.post('/api/auth/login', (r, res) => res.sendStatus(r.body.ok ? 200 : 401));
+  mini.post('/api/orders', (r, res) => res.sendStatus(r.body.ok ? 201 : 400));
+  mini.use('/api', (r, res) => res.sendStatus(200));
+  const miniServer = http.createServer(mini);
+  await new Promise((resolve) => miniServer.listen(0, '127.0.0.1', resolve));
+  const call = (path, { token, body } = {}) =>
+    fetch(`http://127.0.0.1:${miniServer.address().port}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: body && JSON.stringify(body),
+    });
+  const tokenOf = (id, secret = env.jwtSecret) => jwt.sign({ id }, secret);
+  const statuses = async (count, ...args) => {
+    const out = [];
+    for (let i = 0; i < count; i += 1) out.push((await call(...args)).status);
+    return out;
+  };
+
+  try {
+    // Two accounts on one IP are counted apart
+    assert.deepEqual(await statuses(7, '/api/x', { token: tokenOf(1) }), [200, 200, 200, 200, 200, 200, 429]);
+    assert.equal((await call('/api/x', { token: tokenOf(2) })).status, 200);
+
+    // Only orders that went through are counted, per account
+    const order = (id, ok) => ({ token: tokenOf(id), body: { ok } });
+    assert.deepEqual(await statuses(2, '/api/orders', order(3, false)), [400, 400]);
+    assert.deepEqual(await statuses(3, '/api/orders', order(3, true)), [201, 201, 429]);
+    assert.equal((await call('/api/orders', order(4, true))).status, 201);
+
+    // Correct logins never use up the allowance; wrong ones do
+    assert.ok((await statuses(8, '/api/auth/login', { body: { ok: true } })).every((s) => s === 200));
+    assert.deepEqual(await statuses(4, '/api/auth/login', { body: { ok: false } }), [401, 401, 401, 429]);
+
+    // A forged token counts as a guest, and the reply says how long to wait
+    await statuses(13, '/api/x', { token: tokenOf(9, 'not-our-secret') });
+    const blocked = await call('/api/x');
+    assert.equal(blocked.status, 429);
+    assert.match((await blocked.json()).message, /thử lại sau \d+ phút/);
+    assert.equal((await call('/api/x', { token: tokenOf(2) })).status, 200);
+  } finally {
+    await new Promise((resolve) => miniServer.close(resolve));
+  }
+});
+
+test('FIX-30: codes go out over HTTPS, and a failure tells customers what to do next', async () => {
+  const env = require('../src/config/env');
+  const calls = [];
+  let reply = { status: 201, body: { messageId: '<ok@brevo>' } };
+  const brevo = http.createServer((r, res) => {
+    let raw = '';
+    r.on('data', (c) => { raw += c; });
+    r.on('end', () => {
+      calls.push({ path: r.url, key: r.headers['api-key'], body: raw ? JSON.parse(raw) : null });
+      res.writeHead(reply.status, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(reply.body));
+    });
+  });
+  await new Promise((resolve) => brevo.listen(0, '127.0.0.1', resolve));
+
+  const saved = { nodeEnv: env.nodeEnv, brevo: env.brevo, smtp: env.smtp };
+  // Never pick up real mail accounts from the developer's own backend/.env
+  const fs = require('node:fs');
+  const realExists = fs.existsSync;
+  fs.existsSync = (file) => !/[\\/]backend[\\/]\.env$/.test(String(file)) && realExists(file);
+  // "production" is the strict path: nothing may fall back to printing the code in the terminal
+  Object.assign(env, {
+    nodeEnv: 'production',
+    brevo: { apiKey: 'test-key', senderEmail: 'shop@gmail.com', senderName: 'GiftCraft', apiUrl: `http://127.0.0.1:${brevo.address().port}` },
+    smtp: { ...env.smtp, user: '', pass: '' },
+  });
+  const signUp = (email) => req('POST', '/api/auth/register/request-otp', { body: { full_name: 'Khách Mới', email, password: 'Password123', phone: '0901234567' } });
+
+  try {
+    // 1. A new customer receives the code and can finish signing up with it
+    const sent = await signUp('brevo1@test.vn');
+    assert.equal(sent.status, 200, sent.text);
+    assert.equal(sent.json.data.delivery_mode, 'brevo_api');
+    assert.match(sent.json.message, /^Đã gửi mã xác nhận/);
+    const [mail] = calls;
+    assert.deepEqual([mail.path, mail.key, mail.body.to[0].email], ['/smtp/email', 'test-key', 'brevo1@test.vn']);
+    assert.deepEqual([mail.body.sender.email, mail.body.replyTo.email], ['shop@gmail.com', 'shop@gmail.com']);
+    const code = mail.body.textContent.match(/\b\d{6}\b/)[0];
+    assert.ok(!sent.text.includes(code));
+    const done = await req('POST', '/api/auth/register/verify-otp', { body: { email: 'brevo1@test.vn', otp_code: code } });
+    assert.equal(done.status, 201, done.text);
+
+    const forgot = await req('POST', '/api/auth/forgot-password/request-otp', { body: { email: 'brevo1@test.vn' } });
+    assert.equal(forgot.json.data.delivery_mode, 'brevo_api');
+
+    // 2. Customers see a hotline, the shop owner sees the reason, and retrying needs no waiting time
+    reply = { status: 401, body: { code: 'unauthorized', message: 'We have detected you are using an unrecognised IP address 1.2.3.4' } };
+    for (let i = 0; i < 2; i += 1) {
+      const failed = await signUp('brevo2@test.vn');
+      assert.equal(failed.status, 503);
+      assert.match(failed.json.message, /gọi 0334 442 817/);
+      assert.doesNotMatch(failed.json.message, /Brevo|SMTP|\.env/);
+    }
+    await assert.rejects(mailer.sendTestDiagnosticEmail({ to: 'admin@test.vn' }), /Authorized IPs/);
+    reply = { status: 401, body: { code: 'unauthorized', message: 'Key not found' } };
+    await assert.rejects(mailer.verifyEmailConnection(), /BREVO_API_KEY/);
+    reply = { status: 200, body: { senders: [{ email: 'shop@gmail.com', active: false }] } };
+    await assert.rejects(mailer.verifyEmailConnection(), /chưa được xác minh/);
+    reply = { status: 200, body: { senders: [{ email: 'Shop@gmail.com', active: true }] } };
+    assert.equal((await mailer.verifyEmailConnection()).provider, 'Brevo');
+
+    // 3. Nothing configured at all: same clear message, never a code in the response
+    env.brevo = { ...env.brevo, apiKey: '' };
+    assert.equal(mailer.isEmailConfigured(), false);
+    const none = await signUp('brevo3@test.vn');
+    assert.equal(none.status, 503);
+    assert.match(none.json.message, /gọi 0334 442 817/);
+
+    // 4. Untouched .env.example values do not count as a working setup
+    env.nodeEnv = 'test';
+    env.smtp = { ...env.smtp, user: 'your_gmail@gmail.com', pass: 'your_16char_google_app_password' };
+    assert.equal(mailer.getMailMode(), null);
+
+    // 5. Gmail on Render is reported as likely blocked; Brevo is not
+    env.smtp = { ...env.smtp, user: 'shop@gmail.com', pass: 'abcdabcdabcdabcd' };
+    process.env.RENDER = 'true';
+    assert.equal(mailer.isSmtpLikelyBlocked(), true);
+    env.brevo = { ...env.brevo, apiKey: 'test-key' };
+    assert.equal(mailer.isSmtpLikelyBlocked(), false);
+  } finally {
+    delete process.env.RENDER;
+    fs.existsSync = realExists;
+    Object.assign(env, saved);
+    await new Promise((resolve) => brevo.close(resolve));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Second audit (FIX-33 .. FIX-54)
+// ---------------------------------------------------------------------------
+const BANK = { bank_name: 'Vietcombank', bank_account: '0123456789', bank_holder: 'NGUYEN VAN A' };
+const NEW_ADDRESS = { shipping_address: undefined, shipping_province: 'TP. Hồ Chí Minh', shipping_ward: 'Phường Sài Gòn', shipping_street: '12 Đồng Khởi' };
+const asAdmin = (method, path, body) => req(method, path, { token: adminToken, body });
+const asCustomer = (method, path, body) => req(method, path, { token: fixUser.token, body });
+const expectStatus = (res, status) => assert.equal(res.status, status, res.text);
+
+async function completedOrder(body) {
+  const { order } = await placeOrder(body);
+  await advance(order.id, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+  return order.id;
+}
+
+async function approvedReturn(orderId, body, resolution) {
+  const created = await asCustomer('POST', '/api/returns', { order_id: orderId, request_type: 'RETURN', reason: 'Một món bị vỡ khi mở hộp', ...BANK, ...body });
+  expectStatus(created, 201);
+  const id = created.json.data.id;
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${id}`, { status: 'APPROVED', resolution }), 200);
+  return id;
+}
+
+// Kinds of emails the customer got about one order
+const emailKinds = (code) => mailer.getTestCustomerEmails('fix29@test.vn').filter((m) => JSON.stringify(m).includes(code)).map((m) => m.kind);
+
+async function methodId(code) {
+  const [rows] = await db.query('SELECT id FROM shipping_methods WHERE code = ?', [code]);
+  return rows[0].id;
+}
+
+test('FIX-33: cancelling at VNPay keeps the order for 15 minutes, so the customer can pay again or switch to COD', async () => {
+  for (const next of ['retry', 'cod']) {
+    const placed = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], payment_method: 'VNPAY' });
+    const stock = await stockOf(18);
+    const params = { vnp_TxnRef: placed.txn_ref, vnp_ResponseCode: '24', vnp_TransactionNo: '0', vnp_Amount: String(Math.round(Number(placed.order.total_amount) * 100)) };
+    const data = vnpay.buildSignData(params);
+    await req('GET', `/api/payments/vnpay/return?${data}&vnp_SecureHash=${vnpay.createSignature(data)}`);
+    assert.equal((await orderRow(placed.order.id)).status, 'PENDING_PAYMENT');
+    assert.equal(await stockOf(18), stock, 'goods stay reserved');
+    if (next === 'cod') {
+      expectStatus(await asCustomer('POST', `/api/orders/${placed.order.id}/switch-to-cod`), 200);
+      assert.equal((await orderRow(placed.order.id)).status, 'PENDING_CONFIRMATION');
+    } else {
+      const again = await asCustomer('POST', `/api/orders/${placed.order.id}/retry-payment`);
+      expectStatus(again, 200);
+      await payVnpay({ order: placed.order, txn_ref: again.json.data.txn_ref });
+      assert.deepEqual([(await orderRow(placed.order.id)).status, (await orderRow(placed.order.id)).payment_status], ['CONFIRMED', 'PAID']);
+    }
+  }
+});
+
+test('FIX-36 & FIX-54: a partial refund lowers revenue by that amount only and keeps the sale', async () => {
+  const revenue = async () => (await asAdmin('GET', '/api/admin/analytics/dashboard')).json.data.summary;
+  const oid = await completedOrder({ items: [{ product_id: 18, quantity: 2 }] });
+  const before = await revenue();
+  // A complaint about a COD order must leave an account number for the shop
+  const rid = await approvedReturn(oid, { request_type: 'COMPLAINT', faulty_items: [{ product_id: 18, quantity: 1 }] }, 'REFUND');
+  const row = (await asAdmin('GET', '/api/returns/admin')).json.data.find((r) => r.id === rid);
+  assert.equal(row.bank_account, BANK.bank_account);
+  const [lines] = await db.query('SELECT unit_price FROM order_items WHERE order_id = ?', [oid]);
+  assert.equal(Math.round(Number(row.suggested_refund)), Math.round(Number(lines[0].unit_price)), 'one broken unit, no voucher');
+
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: 20000, refund_reference: 'FT1', restock_items: [] }), 200);
+  const order = await orderRow(oid);
+  assert.deepEqual([order.status, order.payment_status, order.refund_status, Number(order.partial_refund_amount)], ['COMPLETED', 'PAID', 'PARTIAL_REFUNDED', 20000]);
+  const after = await revenue();
+  assert.equal(Number(before.realized_revenue) - Number(after.realized_revenue), 20000);
+  assert.equal(after.completed_orders, before.completed_orders);
+});
+
+test('FIX-37: a resend creates a linked 0đ order that takes stock and can be redone when cancelled', async () => {
+  const oid = await completedOrder({ items: [{ product_id: 18, quantity: 1 }] });
+  const rid = await approvedReturn(oid, { desired_resolution: 'RESEND', faulty_items: [{ product_id: 18, quantity: 1 }] });
+  const { order_code: code } = await orderRow(oid);
+  assert.ok(await waitFor(() => emailKinds(code).includes('RETURN_APPROVED')));
+  const stock = await stockOf(18);
+  const send = (items) => asAdmin('POST', `/api/returns/admin/${rid}/replacement`, { items, delivery_date: vnDate(1) });
+  expectStatus(await send([]), 400);
+  const made = await send([{ product_id: 18, quantity: 1 }]);
+  expectStatus(made, 201);
+  assert.equal(await stockOf(18), stock - 1);
+  const replacementId = made.json.data.replacement_order_id;
+  const replacement = await orderRow(replacementId);
+  assert.deepEqual([Number(replacement.total_amount), replacement.status, Number(replacement.replacement_for_order_id)], [0, 'CONFIRMED', oid]);
+  const seen = await asCustomer('GET', `/api/orders/${oid}`);
+  assert.equal(seen.json.data.replacement_orders[0].id, replacementId);
+  assert.equal(seen.json.data.status, 'COMPLETED');
+  expectStatus(await send([{ product_id: 18, quantity: 1 }]), 400);
+  // The replacement was cancelled by mistake: stock is back and another one may be created
+  await advance(replacementId, 'CANCELLED');
+  assert.equal(await stockOf(18), stock);
+  expectStatus(await send([{ product_id: 19, quantity: 1 }]), 201);
+});
+
+test('FIX-38: a failed delivery can be booked again twice, and the customer hears about it', async () => {
+  const { order } = await placeOrder({ items: [{ product_id: 18, quantity: 1 }] });
+  await advance(order.id, 'CONFIRMED', 'PACKING', 'SHIPPING');
+  const again = () => asAdmin('POST', `/api/orders/admin/${order.id}/redeliver`, { delivery_date: vnDate(1), delivery_time_slot: '08:00-12:00' });
+  expectStatus(await again(), 400);
+  for (let i = 1; i <= 2; i += 1) {
+    await advance(order.id, 'DELIVERY_FAILED');
+    assert.ok(await waitFor(() => emailKinds(order.order_code).filter((k) => k === 'DELIVERY_FAILED').length === i), 'email about the failed delivery');
+    expectStatus(await again(), 200);
+    const row = await orderRow(order.id);
+    assert.deepEqual([row.status, Number(row.redelivery_count), Number(row.return_stock_pending), row.tracking_code], ['PACKING', i, 0, null]);
+    await advance(order.id, 'SHIPPING');
+  }
+  await advance(order.id, 'DELIVERY_FAILED');
+  expectStatus(await again(), 400);
+  expectStatus(await asAdmin('POST', `/api/orders/admin/${order.id}/confirm-return-receipt`, { restock_items: [{ product_id: 18, quantity: 1 }] }), 200);
+});
+
+test('FIX-39: order details can be corrected before packing, with a record of who changed what', async () => {
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+  const { order } = await placeOrder({ ...NEW_ADDRESS, combos: [{ combo_id: combo.id, quantity: 1, card_message: 'Chúc mừng' }], delivery_date: vnDate(1), delivery_time_slot: '08:00-12:00' });
+  const patch = (body) => asAdmin('PATCH', `/api/orders/admin/${order.id}/details`, body);
+  const [lines] = await db.query('SELECT id FROM order_combos WHERE order_id = ?', [order.id]);
+  expectStatus(await patch({ recipient_phone: '0988777666', delivery_date: vnDate(2), card_messages: [{ kind: 'combo', id: lines[0].id, card_message: 'Chúc mừng sinh nhật' }] }), 200);
+  const detail = (await asAdmin('GET', `/api/orders/${order.id}`)).json.data;
+  assert.equal(detail.recipient_phone, '0988777666');
+  assert.equal(detail.combos[0].card_message, 'Chúc mừng sinh nhật');
+  const edits = detail.timeline.filter((t) => /Cửa hàng sửa/.test(t.location_note));
+  assert.equal(edits.length, 3);
+  assert.ok(edits.every((t) => t.changed_by_name) && edits.some((t) => t.location_note.includes('0909123456 → 0988777666')));
+  const own = (await asCustomer('GET', `/api/orders/${order.id}`)).json.data;
+  assert.ok(own.timeline.every((t) => t.changed_by_name === undefined));
+
+  expectStatus(await patch({ shipping_province: 'Đà Nẵng', shipping_ward: 'Phường Hải Châu', shipping_street: '1 Bạch Đằng' }), 400);
+  expectStatus(await patch({ shipping_province: 'TP. Hồ Chí Minh', shipping_ward: 'Phường Thủ Đức', shipping_street: '9 Võ Văn Ngân' }), 200);
+  expectStatus(await patch({}), 400);
+  await advance(order.id, 'CONFIRMED', 'PACKING');
+  expectStatus(await patch({ recipient_name: 'Tên Mới' }), 400);
+});
+
+test('FIX-40 & FIX-45: new wards decide the delivery price, far places get no express, and dates have a limit', async () => {
+  const areas = require('../src/utils/deliveryAreas');
+  const web = await import('../../frontend/src/utils/vnLocations.js');
+  assert.deepEqual(web.HCMC_WARDS, areas.HCMC_WARDS, 'the address form and the server must use the same list');
+  assert.equal(web.VN_PROVINCES.length, 34);
+  for (const [area, wards] of Object.entries(areas.HCMC_WARDS)) {
+    for (const ward of wards) {
+      const address = { province: areas.HCMC, ward, district: '' };
+      const hub = areas.resolveDeliveryHub(address);
+      assert.equal(hub === 'Ho Chi Minh', area === 'core', ward);
+      assert.equal(web.deliveryHubOf(address) === 'Ho Chi Minh', area === 'core', ward);
+    }
+  }
+
+  const items = [{ product_id: 18, quantity: 1 }];
+  const { order } = await placeOrder({ ...NEW_ADDRESS, items });
+  assert.equal(order.shipping_address, '12 Đồng Khởi, Phường Sài Gòn, TP. Hồ Chí Minh');
+  const express = { items, shipping_method_id: await methodId('INNER_EXP'), delivery_date: vnDate(1), delivery_time_slot: '08:00-12:00' };
+  expectStatus(await asCustomer('POST', '/api/orders', orderBody({ ...NEW_ADDRESS, ...express, shipping_ward: 'Xã Thạnh An' })), 400);
+  expectStatus(await asCustomer('POST', '/api/orders', orderBody({ ...NEW_ADDRESS, ...express })), 201);
+  // Old Bình Dương is inside the new TP.HCM but still priced like another province, also with an old-address hint
+  for (const shipping_district of ['', 'TP. Dĩ An cũ']) {
+    const far = await placeOrder({ ...NEW_ADDRESS, items, shipping_ward: 'Phường Dĩ An', shipping_district });
+    assert.equal(far.order.delivery_hub, 'Bình Dương (cũ), TP. Hồ Chí Minh');
+    assert.equal(far.order.shipping_method_id, await methodId('OUTER_STD'));
+  }
+
+  expectStatus(await asCustomer('POST', '/api/orders', orderBody({ items, delivery_date: vnDate(61), delivery_time_slot: '08:00-12:00' })), 400);
+  expectStatus(await asCustomer('PUT', '/api/settings', { delivery_max_days: 90 }), 403);
+  expectStatus(await asAdmin('PUT', '/api/settings', { delivery_max_days: 0 }), 400);
+  expectStatus(await asAdmin('PUT', '/api/settings', { delivery_max_days: 90 }), 200);
+  expectStatus(await asCustomer('POST', '/api/orders', orderBody({ items, delivery_date: vnDate(61), delivery_time_slot: '08:00-12:00' })), 201);
+  expectStatus(await asAdmin('PUT', '/api/settings', { delivery_max_days: 60 }), 200);
+});
+
+test('FIX-41 & FIX-50: photos are stored by the shop, checked by content, and shown with the request', async () => {
+  const send = (data, token = fixUser.token) =>
+    fetch(`${baseUrl}/api/uploads`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: data });
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]);
+  assert.equal((await send(jpeg, null)).status, 401);
+  assert.equal((await send(Buffer.from('<script>alert(1)</script>'))).status, 400);
+  assert.equal((await send(Buffer.concat([jpeg, Buffer.alloc(900 * 1024)]))).status, 413);
+  const urls = [];
+  for (let i = 0; i < 2; i += 1) urls.push((await (await send(jpeg)).json()).data.url);
+  const stored = await fetch(`${baseUrl}${urls[0]}`);
+  assert.equal(stored.headers.get('content-type'), 'image/jpeg');
+  assert.ok(Buffer.from(await stored.arrayBuffer()).equals(jpeg));
+
+  const oid = await completedOrder({ items: [{ product_id: 18, quantity: 1 }] });
+  const rid = await approvedReturn(oid, { evidence_urls: urls }, 'REFUND');
+  const row = (await asAdmin('GET', '/api/returns/admin')).json.data.find((r) => r.id === rid);
+  assert.deepEqual(JSON.parse(row.evidence_urls_json), urls);
+  expectStatus(await asAdmin('PUT', '/api/admin/products/18', { image_url: urls[1] }), 200);
+  const bad = await asCustomer('POST', '/api/returns', { order_id: oid, request_type: 'RETURN', reason: 'Ảnh không hợp lệ', evidence_urls: ['javascript:alert(1)'], ...BANK });
+  expectStatus(bad, 400);
+});
+
+test('FIX-42: late orders lead the list with the number of days, and both alerts are counted', async () => {
+  const { order } = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], delivery_date: vnDate(1), delivery_time_slot: '08:00-12:00' });
+  await placeOrder({ items: [{ product_id: 18, quantity: 1 }] });
+  await db.query('UPDATE orders SET delivery_date = ? WHERE id = ?', [vnDate(-3), order.id]);
+  await backdateOrder(order.id, 5 * 60);
+  const list = async (query) => (await asAdmin('GET', `/api/orders/admin/all?${query}`)).json.data;
+  for (const query of ['', 'overdue=1', 'urgent_today=1']) {
+    const rows = await list(query);
+    assert.deepEqual([rows[0].id, rows[0].days_late], [order.id, 3], query);
+  }
+  assert.ok((await list('stale_confirmation=1')).some((o) => o.id === order.id));
+  const counts = (await asAdmin('GET', '/api/orders/admin/notifications?limit=1')).json.data.action_counts;
+  assert.equal(counts.overdue, 1);
+  assert.ok(counts.stale_confirmation >= 1);
+  await advance(order.id, 'CANCELLED');
+  assert.equal((await list('overdue=1')).length, 0);
+});
+
+test('FIX-43 & FIX-54: a prepaid order can be cancelled within 30 minutes, with an account for the refund', async () => {
+  const pay = async () => {
+    const placed = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], payment_method: 'VNPAY' });
+    await payVnpay(placed);
+    return placed.order.id;
+  };
+  const oid = await pay();
+  assert.equal((await asCustomer('GET', `/api/orders/${oid}`)).json.data.can_cancel, true);
+  expectStatus(await asCustomer('POST', `/api/orders/${oid}/cancel`, { reason: 'Đặt nhầm' }), 400);
+  expectStatus(await asCustomer('POST', `/api/orders/${oid}/cancel`, { reason: 'Đặt nhầm', ...BANK }), 200);
+  const row = await orderRow(oid);
+  assert.deepEqual([row.status, row.refund_status, row.refund_bank_account], ['CANCELLED', 'PENDING_REFUND', BANK.bank_account]);
+  const queue = (await asAdmin('GET', '/api/orders/admin/all?refund_status=PENDING_REFUND')).json.data;
+  assert.ok(queue.some((o) => o.id === oid && o.refund_bank_holder === BANK.bank_holder));
+
+  const old = await pay();
+  await backdateOrder(old, 31);
+  expectStatus(await asCustomer('POST', `/api/orders/${old}/cancel`, { reason: 'Đặt nhầm', ...BANK }), 400);
+  const packing = await pay();
+  await advance(packing, 'PACKING');
+  expectStatus(await asCustomer('POST', `/api/orders/${packing}/cancel`, { reason: 'Đặt nhầm', ...BANK }), 400);
+});
+
+test('FIX-44: an order is not created when the total differs from what the customer saw', async () => {
+  const body = { items: [{ product_id: 19, quantity: 1 }] };
+  const first = await placeOrder(body);
+  const seen = Number(first.order.total_amount);
+  expectStatus(await asCustomer('POST', '/api/orders', orderBody({ ...body, expected_total: seen })), 201);
+  const [prices] = await db.query('SELECT price FROM products WHERE id = 19');
+  await db.query('UPDATE products SET price = price + 50000 WHERE id = 19');
+  const stock = await stockOf(19);
+  const res = await asCustomer('POST', '/api/orders', orderBody({ ...body, expected_total: seen }));
+  expectStatus(res, 409);
+  assert.equal(res.json.details.code, 'TOTAL_CHANGED');
+  assert.equal(res.json.details.total_amount, seen + 50000);
+  assert.equal(await stockOf(19), stock);
+  await db.query('UPDATE products SET price = ? WHERE id = 19', [prices[0].price]);
+});
+
+test('FIX-35: a custom box stays in the cart when one part is no longer sold', async () => {
+  const user = (await registerWithGmailOtp({ full_name: 'Khách Hộp Quà', email: 'boxkeep@test.vn', password: 'Password123' })).json.data.token;
+  const [parts] = await db.query("SELECT id, item_type FROM products WHERE item_type IN ('box', 'card') AND is_active = 1 ORDER BY id");
+  const box = parts.find((p) => p.item_type === 'box');
+  const added = await req('POST', '/api/cart/items', {
+    token: user,
+    body: { item_kind: 'custom_box', box_config: { box_product_id: box.id, items: [{ product_id: 18, quantity: 1 }], card_message: '' }, quantity: 1 },
+  });
+  expectStatus(added, 201);
+  await db.query('UPDATE products SET is_active = 0 WHERE id = ?', [box.id]);
+  try {
+    const cart = (await req('GET', '/api/cart', { token: user })).json.data;
+    assert.equal(cart.custom_boxes.length, 1);
+    assert.equal(cart.custom_boxes[0].unavailable, true);
+    assert.ok(cart.custom_boxes[0].unavailable_reason);
+  } finally {
+    await db.query('UPDATE products SET is_active = 1 WHERE id = ?', [box.id]);
+  }
+});
+
+test('FIX-47: a combo keeps its add-ons and its free card, and both leave the stock', async () => {
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+  const [cards] = await db.query("SELECT id FROM products WHERE item_type = 'card' AND is_active = 1 AND stock > 5 ORDER BY id DESC");
+  expectStatus(await asAdmin('PATCH', `/api/giftbox/admin/combos/${combo.id}`, { card_product_id: cards[0].id }), 200);
+  const [wraps] = await db.query("SELECT id FROM products WHERE item_type = 'wrap' AND is_active = 1 AND stock > 5 ORDER BY id DESC");
+  const upgradeId = wraps[0].id;
+  const inCombo = (combo.items || []).filter((i) => Number(i.product_id) === upgradeId).reduce((n, i) => n + Number(i.quantity), 0);
+  const [cardStock, upStock] = [await stockOf(cards[0].id), await stockOf(upgradeId)];
+  const { order } = await placeOrder({ combos: [{ combo_id: combo.id, quantity: 2, card_message: 'Thương tặng', upgrade_ids: [upgradeId] }] });
+  const detail = (await asAdmin('GET', `/api/orders/${order.id}`)).json.data;
+  assert.equal(detail.items.length, 0, 'add-ons are shown under their combo');
+  assert.equal(detail.combos[0].upgrades[0].product_id, upgradeId);
+  assert.equal(detail.combos[0].card_product_id, cards[0].id);
+  assert.equal(await stockOf(cards[0].id), cardStock - 2);
+  assert.equal(await stockOf(upgradeId), upStock - 2 * (1 + inCombo));
+  await advance(order.id, 'CANCELLED');
+  assert.deepEqual([await stockOf(cards[0].id), await stockOf(upgradeId)], [cardStock, upStock]);
+  expectStatus(await asAdmin('PATCH', `/api/giftbox/admin/combos/${combo.id}`, { card_product_id: null }), 200);
+});
+
+test('FIX-53: no sample names or codes, and the accounts printed in the README are closed on the live site', async () => {
+  const combos = (await req('GET', '/api/giftbox/combos')).json.data;
+  assert.ok(combos.every((c) => !/#\d+/.test(c.name)) && new Set(combos.map((c) => c.name)).size === combos.length);
+  const { lockSampleAccounts } = require('../src/utils/demoAccounts');
+  const env = require('../src/config/env');
+  const saved = env.adminInitialPassword;
+  const login = (email, password) => req('POST', '/api/auth/login', { body: { email, password } });
+  const [before] = await db.query("SELECT id, password_hash, token_version FROM users WHERE email IN ('khachhang@giftcraft.vn', 'admin@giftcraft.vn')");
+  const [sharing] = await db.query("SELECT id FROM users WHERE password_hash = (SELECT password_hash FROM users WHERE email = 'khachhang@giftcraft.vn')");
+  const customer = before.find((u) => sharing.some((s) => s.id === u.id));
+  try {
+    env.adminInitialPassword = '';
+    assert.equal((await lockSampleAccounts()).adminStillUsesSamplePassword, true);
+    assert.equal((await login('khachhang@giftcraft.vn', 'Customer@123')).status, 401);
+    env.adminInitialPassword = 'MatKhauRieng9';
+    assert.equal((await lockSampleAccounts()).adminStillUsesSamplePassword, false);
+    assert.equal((await login('admin@giftcraft.vn', 'Admin@123')).status, 401);
+    assert.equal((await login('admin@giftcraft.vn', 'MatKhauRieng9')).status, 200);
+    assert.deepEqual((await lockSampleAccounts()).applied, [], 'nothing changes on the next start');
+  } finally {
+    env.adminInitialPassword = saved;
+    for (const u of before) await db.query('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [u.password_hash, u.token_version, u.id]);
+    for (const s of sharing) await db.query('UPDATE users SET password_hash = ? WHERE id = ?', [customer.password_hash, s.id]);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Hardening: Admin audit logs, deadlock-safe sorted stock deduction, orphan upload cleanup
+// ---------------------------------------------------------------------------
+test('AUDIT: admin mutations write admin_audit_logs and GET /api/admin/audit-logs filters, paginates & enforces RBAC', async () => {
+  // RBAC: customer and staff cannot view audit logs
+  expectStatus(await req('GET', '/api/admin/audit-logs', { token: fixUser.token }), 403);
+  const staffLogin = await req('POST', '/api/auth/login', { body: { email: 'staff@test.vn', password: 'Password123' } });
+  if (staffLogin.status === 200) {
+    expectStatus(await req('GET', '/api/admin/audit-logs', { token: staffLogin.json.data.token }), 403);
+  }
+
+  // 1. Product create, price update, soft delete
+  const createdProd = await asAdmin('POST', '/api/admin/products', {
+    sku: 'AUD-TEST-01',
+    category_id: 1,
+    name: 'Sản phẩm kiểm thử Audit',
+    item_type: 'gift',
+    cost_price: 50000,
+    price: 120000,
+    stock: 10,
+  });
+  expectStatus(createdProd, 201);
+  const pid = createdProd.json.data.id;
+
+  expectStatus(await asAdmin('PUT', `/api/admin/products/${pid}`, { price: 150000, cost_price: 60000 }), 200);
+  expectStatus(await asAdmin('DELETE', `/api/admin/products/${pid}`), 200);
+
+  // 2. Voucher create + lock
+  const createdVoucher = await asAdmin('POST', '/api/vouchers/admin', {
+    code: 'AUDITVOUCH',
+    description: 'Audit test voucher',
+    distribution_type: 'MANUAL_CODE',
+    discount_type: 'fixed',
+    discount_value: 20000,
+    min_order_value: 100000,
+    usage_limit: 5,
+    per_user_limit: 1,
+    start_at: '2026-01-01 00:00:00',
+    end_at: '2029-12-31 23:59:59',
+  });
+  expectStatus(createdVoucher, 201);
+  const vid = createdVoucher.json.data.id;
+  expectStatus(await asAdmin('PATCH', `/api/vouchers/admin/${vid}`, { is_active: 0 }), 200);
+
+  // 3. CRM lock/unlock + staff role grant/revoke
+  const regTarget = await registerWithGmailOtp({
+    full_name: 'Audit Target User',
+    email: 'audittarget@test.vn',
+    password: 'Password123',
+  });
+  expectStatus(regTarget, 201);
+  const targetId = regTarget.json.data.user.id;
+  expectStatus(await asAdmin('PATCH', `/api/admin/crm/customers/${targetId}/lock`, { is_locked: true }), 200);
+  expectStatus(await asAdmin('PATCH', `/api/admin/crm/customers/${targetId}/lock`, { is_locked: false }), 200);
+  expectStatus(await asAdmin('PATCH', '/api/admin/crm/staff', { email: 'audittarget@test.vn', role: 'staff' }), 200);
+  expectStatus(await asAdmin('PATCH', '/api/admin/crm/staff', { email: 'audittarget@test.vn', role: 'customer' }), 200);
+
+  // 4. Settings update
+  expectStatus(await asAdmin('PUT', '/api/settings', { delivery_max_days: 60 }), 200);
+
+  // 5. Shipping method create + update
+  const createdShip = await asAdmin('POST', '/api/shipping/admin/methods', {
+    code: 'AUDIT_SHIP',
+    name: 'Giao Audit Test',
+    zone: 'all',
+    fee: 25000,
+    free_shipping_threshold: 400000,
+  });
+  expectStatus(createdShip, 201);
+  expectStatus(await asAdmin('PUT', `/api/shipping/admin/methods/${createdShip.json.data.id}`, { fee: 30000, is_active: 0 }), 200);
+
+  // Verify GET /api/admin/audit-logs contract, filters, search, and pagination
+  const allRes = await asAdmin('GET', '/api/admin/audit-logs?page=1&limit=50');
+  expectStatus(allRes, 200);
+  assert.ok(Array.isArray(allRes.json.data) && allRes.json.data.length >= 10);
+  assert.ok(allRes.json.pagination && allRes.json.pagination.total >= 10);
+  const sample = allRes.json.data[0];
+  for (const key of ['id', 'actor_id', 'actor_name', 'actor_email', 'action', 'entity_type', 'entity_id', 'summary', 'before_json', 'after_json', 'created_at']) {
+    assert.ok(Object.prototype.hasOwnProperty.call(sample, key), `missing audit field: ${key}`);
+  }
+  const actions = new Set(allRes.json.data.map((r) => r.action));
+  for (const expected of [
+    'PRODUCT_CREATE',
+    'PRODUCT_PRICE_UPDATE',
+    'PRODUCT_DELETE',
+    'VOUCHER_CREATE',
+    'VOUCHER_LOCK',
+    'CUSTOMER_LOCK',
+    'CUSTOMER_UNLOCK',
+    'STAFF_ROLE_GRANT',
+    'STAFF_ROLE_REVOKE',
+    'SETTINGS_UPDATE',
+    'SHIPPING_METHOD_CREATE',
+    'SHIPPING_METHOD_UPDATE',
+  ]) {
+    assert.ok(actions.has(expected), `expected audit action ${expected}`);
+  }
+
+  const priceFilter = await asAdmin('GET', '/api/admin/audit-logs?action=PRODUCT_PRICE_UPDATE&entity_type=product');
+  expectStatus(priceFilter, 200);
+  assert.ok(priceFilter.json.data.length >= 1);
+  assert.ok(priceFilter.json.data.every((r) => r.action === 'PRODUCT_PRICE_UPDATE' && r.entity_type === 'product'));
+
+  const searchRes = await asAdmin('GET', '/api/admin/audit-logs?q=AUDITVOUCH');
+  expectStatus(searchRes, 200);
+  assert.ok(searchRes.json.data.some((r) => r.action === 'VOUCHER_CREATE' && r.summary.includes('AUDITVOUCH')));
+
+  const pageRes = await asAdmin('GET', '/api/admin/audit-logs?page=2&limit=3');
+  expectStatus(pageRes, 200);
+  assert.equal(pageRes.json.data.length, 3);
+  assert.equal(pageRes.json.pagination.page, 2);
+  assert.equal(pageRes.json.pagination.limit, 3);
+});
+
+test('CHECKOUT: stock locking & deduction run in deterministic ascending product_id order and enforce aggregate stock', async () => {
+  const [boxes] = await db.query("SELECT id FROM products WHERE item_type = 'box' AND is_active = 1 AND stock >= 5 ORDER BY id ASC LIMIT 1");
+  const [cards] = await db.query("SELECT id FROM products WHERE item_type = 'card' AND is_active = 1 AND stock >= 5 ORDER BY id ASC LIMIT 1");
+  const [wraps] = await db.query("SELECT id FROM products WHERE item_type = 'wrap' AND is_active = 1 AND stock >= 5 ORDER BY id ASC LIMIT 1");
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+
+  // Ensure plenty of stock on gifts 18 and 19
+  await db.query('UPDATE products SET stock = 30 WHERE id IN (18, 19)');
+  const before18 = await stockOf(18);
+  const before19 = await stockOf(19);
+  const beforeBox = await stockOf(boxes[0].id);
+  const beforeCard = await stockOf(cards[0].id);
+  const beforeWrap = await stockOf(wraps[0].id);
+
+  // Request items intentionally in DESCENDING product_id order (19 before 18) + custom box using 18 + combo with upgrade
+  const { order } = await placeOrder({
+    items: [
+      { product_id: 19, quantity: 2 },
+      { product_id: 18, quantity: 1 },
+    ],
+    custom_boxes: [
+      {
+        box_product_id: boxes[0].id,
+        card_product_id: cards[0].id,
+        card_message: 'Chúc mừng',
+        wrap_product_id: wraps[0].id,
+        items: [{ product_id: 18, quantity: 2 }],
+        quantity: 1,
+      },
+    ],
+    combos: [
+      {
+        combo_id: combo.id,
+        quantity: 1,
+        card_message: 'Combo vui vẻ',
+        upgrade_ids: [wraps[0].id],
+      },
+    ],
+  });
+
+  // Verify inventory_logs for this order were inserted in strictly non-decreasing (ascending) product_id order
+  const [logs] = await db.query(
+    'SELECT product_id, change_qty, reason FROM inventory_logs WHERE ref_order_id = ? ORDER BY id ASC',
+    [order.id]
+  );
+  assert.ok(logs.length >= 6, 'expected per-line inventory logs across singles, box, and combo');
+  for (let i = 1; i < logs.length; i += 1) {
+    assert.ok(
+      Number(logs[i].product_id) >= Number(logs[i - 1].product_id),
+      `inventory_logs must be deducted in ascending product_id order, got ${logs[i - 1].product_id} -> ${logs[i].product_id}`
+    );
+  }
+
+  // Product 18 was used in both single item (1) and custom box (2) -> total 3 deducted, 2 separate inventory_logs
+  const logs18 = logs.filter((l) => Number(l.product_id) === 18);
+  assert.equal(logs18.length, 2);
+  assert.equal(logs18.reduce((s, l) => s + Number(l.change_qty), 0), -3);
+  assert.equal(await stockOf(18), before18 - 3);
+  assert.equal(await stockOf(19), before19 - 2);
+  const comboUsesBox = (combo.items || []).filter((i) => Number(i.product_id) === boxes[0].id).reduce((s, i) => s + Number(i.quantity), 0);
+  const comboCardLogs = logs.filter((l) => Number(l.product_id) === cards[0].id);
+  assert.equal(await stockOf(boxes[0].id), beforeBox - 1 - comboUsesBox);
+  assert.equal(await stockOf(cards[0].id), beforeCard + comboCardLogs.reduce((s, l) => s + Number(l.change_qty), 0));
+
+  // Aggregate stock check across lines: set product 18 stock = 2, request 2 in single + 1 in custom box (total 3 > 2) -> must fail 409 and leave all stock untouched
+  await db.query('UPDATE products SET stock = 2 WHERE id = 18');
+  const boxStockBeforeFail = await stockOf(boxes[0].id);
+  const failRes = await asCustomer(
+    'POST',
+    '/api/orders',
+    orderBody({
+      items: [{ product_id: 18, quantity: 2 }],
+      custom_boxes: [
+        {
+          box_product_id: boxes[0].id,
+          items: [{ product_id: 18, quantity: 1 }],
+          quantity: 1,
+        },
+      ],
+    })
+  );
+  expectStatus(failRes, 409);
+  assert.equal(await stockOf(18), 2, 'stock must remain untouched on aggregate shortage');
+  assert.equal(await stockOf(boxes[0].id), boxStockBeforeFail, 'box stock must roll back cleanly');
+  await db.query('UPDATE products SET stock = 30 WHERE id = 18');
+  assert.ok(beforeWrap >= 0);
+});
+
+test('UPLOADS: orphan upload cleanup removes old unreferenced uploads and preserves recent & referenced ones', async () => {
+  const sendPhoto = async (token = fixUser.token) => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(160, 9)]);
+    const res = await fetch(`${baseUrl}/api/uploads`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'image/jpeg', Authorization: `Bearer ${token}` },
+      body: jpeg,
+    });
+    assert.equal(res.status, 201);
+    const json = await res.json();
+    const url = json.data.url;
+    return { url, id: url.split('/').pop() };
+  };
+
+  const oldOrphan = await sendPhoto();
+  const recentOrphan = await sendPhoto();
+  const oldGalleryRef = await sendPhoto();
+  const oldComboRef = await sendPhoto();
+
+  // Reference oldGalleryRef in product gallery_images_json and oldComboRef in combos.image_url
+  const [prodRow] = await db.query('SELECT gallery_images_json FROM products WHERE id = 19');
+  const [comboRow] = await db.query('SELECT id, image_url FROM combos ORDER BY id ASC LIMIT 1');
+  await db.query('UPDATE products SET gallery_images_json = ? WHERE id = 19', [JSON.stringify([oldGalleryRef.url])]);
+  await db.query('UPDATE combos SET image_url = ? WHERE id = ?', [oldComboRef.url, comboRow[0].id]);
+
+  // Backdate the 3 old uploads to 30 hours ago
+  const pastTs = new Date(Date.now() - 30 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 19);
+  await db.query('UPDATE uploads SET created_at = ? WHERE id IN (?, ?, ?)', [
+    pastTs,
+    oldOrphan.id,
+    oldGalleryRef.id,
+    oldComboRef.id,
+  ]);
+
+  try {
+    // Non-admin is forbidden
+    expectStatus(await asCustomer('POST', '/api/uploads/admin/cleanup', { older_than_hours: 24 }), 403);
+
+    // Admin cleanup runs
+    const cleanup = await asAdmin('POST', '/api/uploads/admin/cleanup', { older_than_hours: 24 });
+    expectStatus(cleanup, 200);
+    assert.ok(cleanup.json.data.deleted_count >= 1);
+    assert.ok(cleanup.json.data.freed_bytes >= 164);
+
+    // Old orphan is gone (404), recent orphan & referenced uploads remain accessible (200)
+    assert.equal((await fetch(`${baseUrl}${oldOrphan.url}`)).status, 404);
+    assert.equal((await fetch(`${baseUrl}${recentOrphan.url}`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}${oldGalleryRef.url}`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}${oldComboRef.url}`)).status, 200);
+
+    // Audit log recorded the cleanup
+    const auditRes = await asAdmin('GET', '/api/admin/audit-logs?action=UPLOAD_ORPHAN_CLEANUP');
+    expectStatus(auditRes, 200);
+    assert.ok(auditRes.json.data.length >= 1);
+  } finally {
+    await db.query('UPDATE products SET gallery_images_json = ? WHERE id = 19', [prodRow[0].gallery_images_json]);
+    await db.query('UPDATE combos SET image_url = ? WHERE id = ?', [comboRow[0].image_url, comboRow[0].id]);
+  }
+});
+
+test('FIX-55: VNPay server calls get the RspCode answers VNPay understands, and only a settled bank transaction counts as paid', async () => {
+  const placed = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], payment_method: 'VNPAY' });
+  const ipn = async (extra = {}, signature) => {
+    const data = vnpay.buildSignData({
+      vnp_TxnRef: placed.txn_ref, vnp_ResponseCode: '00', vnp_TransactionStatus: '00', vnp_TransactionNo: '9055',
+      vnp_Amount: String(Math.round(Number(placed.order.total_amount) * 100)), ...extra,
+    });
+    const r = await req('GET', `/api/payments/vnpay/ipn?${data}&vnp_SecureHash=${signature || vnpay.createSignature(data)}`);
+    expectStatus(r, 200);
+    return r.json.RspCode;
+  };
+  assert.equal(await ipn({}, 'a'.repeat(128)), '97');
+  assert.equal(await ipn({ vnp_Amount: '100' }), '04');
+  assert.equal(await ipn({ vnp_TxnRef: 'VNPNOTHERE' }), '01');
+  assert.equal((await orderRow(placed.order.id)).payment_status, 'UNPAID');
+  // The bank has not settled this attempt, so the order must not be marked as paid
+  assert.equal(await ipn({ vnp_TransactionStatus: '02' }), '00');
+  assert.equal((await orderRow(placed.order.id)).payment_status, 'UNPAID');
+  assert.equal(await ipn(), '00');
+  assert.deepEqual([(await orderRow(placed.order.id)).status, (await orderRow(placed.order.id)).payment_status], ['CONFIRMED', 'PAID']);
+  assert.equal(await ipn(), '02');
+});
+
+test('FIX-56: combo prices, refunds and removed reviews are written to the admin log', async () => {
+  const combo = (await asAdmin('GET', '/api/giftbox/admin/combos')).json.data[0];
+  expectStatus(await asAdmin('PATCH', `/api/giftbox/admin/combos/${combo.id}`, { price: Number(combo.price) + 1000 }), 200);
+  expectStatus(await asAdmin('PATCH', `/api/giftbox/admin/combos/${combo.id}`, { price: Number(combo.price) }), 200);
+
+  const prepaid = await placeOrder({ items: [{ product_id: 18, quantity: 1 }], payment_method: 'VNPAY' });
+  await payVnpay(prepaid);
+  expectStatus(await asAdmin('PATCH', `/api/orders/admin/${prepaid.order.id}/status`, { status: 'CANCELLED' }), 200);
+  expectStatus(await asAdmin('POST', `/api/orders/admin/${prepaid.order.id}/complete-refund`, { refund_reference: 'FT56' }), 200);
+
+  const oid = await completedOrder({ items: [{ product_id: 18, quantity: 1 }] });
+  const rid = await approvedReturn(oid, { request_type: 'COMPLAINT' }, 'REFUND');
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: 10000, restock_items: [] }), 200);
+
+  const rev = await db.query("INSERT INTO reviews (user_id, product_id, order_id, rating, comment, status) SELECT user_id, 18, id, 1, 'Xấu', 'VISIBLE' FROM orders WHERE id = ?", [oid]);
+  expectStatus(await asAdmin('DELETE', `/api/reviews/admin/${rev[0].insertId}`), 200);
+
+  const logs = (await asAdmin('GET', '/api/admin/audit-logs?limit=30')).json.data;
+  const find = (action, text) => logs.some((l) => l.action === action && l.summary.includes(text) && l.actor_id);
+  assert.ok(find('COMBO_UPDATE', '→'));
+  assert.ok(find('ORDER_REFUND', prepaid.order.order_code));
+  assert.ok(find('RETURN_APPROVED', '') && find('RETURN_REFUNDED', '10.000đ'));
+  assert.ok(find('REVIEW_DELETE', '1 sao'));
+  // Customers read this note, so it must not contain system codes
+  const notes = (await asCustomer('GET', `/api/orders/${prepaid.order.id}`)).json.data.timeline.map((t) => t.location_note).join(' ');
+  assert.doesNotMatch(notes, /[A-Z]+_[A-Z]+/);
+});
+
+test('FIX-57: two orders blocking each other are retried instead of failing; other errors are not repeated', async () => {
+  const deadlock = Object.assign(new Error('Deadlock found'), { code: 'ER_LOCK_DEADLOCK', errno: 1213 });
+  let runs = 0;
+  assert.equal(await db.retryOnDeadlock(async () => { runs += 1; if (runs < 3) throw deadlock; return 'ok'; }), 'ok');
+  assert.equal(runs, 3);
+  runs = 0;
+  await assert.rejects(db.retryOnDeadlock(async () => { runs += 1; throw deadlock; }), /Deadlock/);
+  assert.equal(runs, 3);
+  runs = 0;
+  await assert.rejects(db.retryOnDeadlock(async () => { runs += 1; throw new Error('other'); }), /other/);
+  assert.equal(runs, 1);
+});
+
+const ONE_GIFT = { items: [{ product_id: 18, quantity: 1 }] };
+const changeStatus = (token, id, status) => req('PATCH', `/api/orders/admin/${id}/status`, { token, body: { status, reason: 'Thử', location_note: 'Thử' } });
+const redeliver = (id) => asAdmin('POST', `/api/orders/admin/${id}/redeliver`, { delivery_date: vnDate(1), delivery_time_slot: '08:00-12:00' });
+const receive = (id, restock_items = []) => asAdmin('POST', `/api/orders/admin/${id}/confirm-return-receipt`, { restock_items });
+const dashboard = async () => (await asAdmin('GET', '/api/admin/analytics/dashboard')).json.data.summary;
+
+async function newVoucher(code, limits = {}) {
+  expectStatus(
+    await asAdmin('POST', '/api/vouchers/admin', {
+      code, distribution_type: 'MANUAL_CODE', discount_type: 'fixed', discount_value: 10000, usage_limit: 100, per_user_limit: 1,
+      start_at: '2026-01-01T00:00:00.000Z', end_at: '2099-01-01T00:00:00.000Z', ...limits,
+    }),
+    201
+  );
+  return async () => Number((await db.query('SELECT used_count FROM vouchers WHERE code = ?', [code]))[0][0].used_count);
+}
+
+// Paid by VNPay after the cash was collected, so 1 payment is kept and 1 is owed to the customer
+async function paidTwice() {
+  const placed = await placeSwitchedToCod();
+  await advance(placed.order.id, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+  await payVnpay(placed);
+  return { id: placed.order.id, total: Number(placed.order.total_amount) };
+}
+
+test('FIX-60: a voucher for one use per customer survives four orders sent at the same moment', async () => {
+  const used = await newVoucher('RACE60');
+  const replies = await Promise.all([1, 2, 3, 4].map(() => asCustomer('POST', '/api/orders', orderBody({ ...ONE_GIFT, voucher_code: 'RACE60' }))));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [201, 400, 400, 400]);
+  assert.equal(await used(), 1);
+});
+
+test('FIX-61: returning a twice-paid order refunds the sale and keeps the second payment in the refund queue', async () => {
+  const { id, total } = await paidTwice();
+  const before = await dashboard();
+  const rid = await approvedReturn(id, {}, 'REFUND');
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: total, refund_reference: 'FT61A', restock_items: [] }), 200);
+  let order = await orderRow(id);
+  assert.deepEqual([order.status, order.refund_status, Number(order.refund_amount_actual)], ['REFUNDED', 'PENDING_REFUND', total]);
+  assert.deepEqual(await paymentRows(id), ['VNPAY:PENDING_REFUND:00_LATE_PENDING_REFUND', 'COD:REFUNDED:RETURN_REFUND']);
+
+  expectStatus(await asAdmin('POST', `/api/orders/admin/${id}/complete-refund`, { refund_amount_actual: 0, refund_reference: 'FT61B' }), 400);
+  expectStatus(await asAdmin('POST', `/api/orders/admin/${id}/complete-refund`, { refund_reference: 'FT61B' }), 200);
+  order = await orderRow(id);
+  assert.deepEqual([order.status, order.payment_status, order.refund_status, Number(order.refund_amount_actual)], ['REFUNDED', 'REFUNDED', 'REFUNDED', total * 2]);
+  const after = await dashboard();
+  assert.equal(after.actual_refunded_amount - before.actual_refunded_amount, total * 2);
+  // Each email names the amount that was just sent, not the sum of both
+  assert.ok(await waitFor(() => ['FT61A', 'FT61B'].every((ref) =>
+    mailer.getTestCustomerEmails('fix29@test.vn').some((m) => m.kind === 'REFUNDED' && JSON.stringify(m.rows).includes(ref) && JSON.stringify(m.rows).includes(total.toLocaleString('vi-VN'))))));
+});
+
+test('FIX-61: giving back the second payment first, then part of the goods, keeps both amounts and the sale', async () => {
+  const before = await dashboard();
+  const { id, total } = await paidTwice();
+  expectStatus(await asAdmin('POST', `/api/orders/admin/${id}/complete-refund`, { refund_reference: 'FT61C' }), 200);
+  assert.equal((await dashboard()).paid_amount - before.paid_amount, total);
+  const rid = await approvedReturn(id, {}, 'REFUND');
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: 1000, refund_reference: 'FT61D', restock_items: [] }), 200);
+  const after = await dashboard();
+  assert.equal(after.actual_refunded_amount - before.actual_refunded_amount, total + 1000);
+  assert.equal(after.paid_amount - before.paid_amount, total - 1000);
+});
+
+test('FIX-61: a failed delivery sent out again still owes the customer the second payment', async () => {
+  const placed = await placeOrder({ ...ONE_GIFT, payment_method: 'VNPAY' });
+  const id = placed.order.id;
+  await payVnpay(placed);
+  await db.query("INSERT INTO payments (order_id, txn_ref, provider, amount, status, response_code) VALUES (?, 'SECOND61', 'VNPAY', ?, 'PENDING_REFUND', '00_LATE_PENDING_REFUND')", [id, Number(placed.order.total_amount)]);
+  await db.query("UPDATE orders SET refund_status = 'PENDING_REFUND' WHERE id = ?", [id]);
+  await advance(id, 'PACKING', 'SHIPPING', 'DELIVERY_FAILED');
+  expectStatus(await redeliver(id), 200);
+  assert.equal((await orderRow(id)).refund_status, 'PENDING_REFUND');
+  assert.deepEqual(await paymentRows(id), ['VNPAY:SUCCESS:00', 'VNPAY:PENDING_REFUND:00_LATE_PENDING_REFUND']);
+});
+
+test('FIX-61: nobody can mark an order as returned or refunded without the return request', async () => {
+  const reg = await registerWithGmailOtp({ full_name: 'Nhân Viên Kho', email: 'staff61@test.vn', password: 'Password123' });
+  expectStatus(await asAdmin('PATCH', '/api/admin/crm/staff', { email: 'staff61@test.vn', role: 'staff' }), 200);
+  const login = await req('POST', '/api/auth/login', { body: { email: 'staff61@test.vn', password: 'Password123' } });
+  assert.equal(reg.status, 201);
+  const staff = login.json.data.token;
+  const id = await completedOrder(ONE_GIFT);
+  const completedAt = String((await orderRow(id)).completed_at);
+  for (const token of [staff, adminToken]) expectStatus(await changeStatus(token, id, 'RETURN_REQUESTED'), 400);
+  await approvedReturn(id, {}, 'REFUND');
+  for (const status of ['REFUNDED', 'COMPLETED']) expectStatus(await changeStatus(staff, id, status), 400);
+  const order = await orderRow(id);
+  assert.deepEqual([order.status, order.payment_status, String(order.completed_at)], ['REFUNDING', 'PAID', completedAt]);
+});
+
+test('FIX-62: a parcel that goes out again uses its voucher once, and gives it back when the goods return', async () => {
+  const used = await newVoucher('AGAIN62', { usage_limit: 1 });
+  const { order } = await placeOrder({ ...ONE_GIFT, voucher_code: 'AGAIN62' });
+  await advance(order.id, 'CONFIRMED', 'PACKING', 'SHIPPING', 'DELIVERY_FAILED');
+  expectStatus(await req('POST', '/api/orders', { token: secondCustomerToken, body: orderBody({ ...ONE_GIFT, voucher_code: 'AGAIN62' }) }), 400);
+  expectStatus(await redeliver(order.id), 200);
+  assert.equal(await used(), 1);
+  await advance(order.id, 'SHIPPING', 'DELIVERY_FAILED');
+  expectStatus(await receive(order.id), 200);
+  assert.equal(await used(), 0);
+});
+
+test('FIX-63: when a replacement never arrives, the shop can send another one or refund', async () => {
+  const id = await completedOrder(ONE_GIFT);
+  const rid = await approvedReturn(id, {}, 'RESEND');
+  const send = () => asAdmin('POST', `/api/returns/admin/${rid}/replacement`, { items: [{ product_id: 18, quantity: 1 }] });
+  const refund = () => asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: 1000, refund_reference: 'FT63', restock_items: [] });
+  const listed = async () => (await asAdmin('GET', '/api/returns/admin')).json.data.find((r) => Number(r.id) === Number(rid));
+  const waiting = async () => (await asAdmin('GET', '/api/orders/admin/notifications')).json.data.action_counts.returns;
+  const failDelivery = async (made) => {
+    expectStatus(made, 201);
+    const before = await waiting();
+    await advance(made.json.data.replacement_order_id, 'PACKING', 'SHIPPING', 'DELIVERY_FAILED');
+    // The parcel is still on its way back: book it again or receive it first
+    expectStatus(await send(), 400);
+    expectStatus(await refund(), 400);
+    assert.equal((await listed()).replacement_failed, false);
+    expectStatus(await receive(made.json.data.replacement_order_id, [{ product_id: 18, quantity: 1 }]), 200);
+    assert.equal((await listed()).replacement_failed, true);
+    assert.equal(await waiting(), before + 1);
+  };
+  await failDelivery(await send());
+  await failDelivery(await send());
+  expectStatus(await refund(), 200);
+  const order = await orderRow(id);
+  assert.deepEqual([order.status, order.refund_status, Number(order.partial_refund_amount)], ['COMPLETED', 'PARTIAL_REFUNDED', 1000]);
+  expectStatus(await refund(), 409);
+});
+
+test('FIX-64: removing the message puts the free card back, writing it again takes the card of that gift box', async () => {
+  const combo = (await req('GET', '/api/giftbox/combos')).json.data[0];
+  const [cards] = await db.query("SELECT id FROM products WHERE item_type = 'card' AND is_active = 1 ORDER BY price DESC, id DESC LIMIT 1");
+  const cardId = cards[0].id;
+  await db.query('UPDATE products SET stock = 50 WHERE id = ?', [cardId]);
+  const [old] = await db.query('SELECT card_product_id FROM combos WHERE id = ?', [combo.id]);
+  await db.query('UPDATE combos SET card_product_id = ? WHERE id = ?', [cardId, combo.id]);
+  const { order } = await placeOrder({ combos: [{ combo_id: combo.id, quantity: 2, card_message: 'Chúc mừng' }] });
+  const [lines] = await db.query('SELECT id FROM order_combos WHERE order_id = ?', [order.id]);
+  const write = (card_message) => asAdmin('PATCH', `/api/orders/admin/${order.id}/details`, { card_messages: [{ kind: 'combo', id: lines[0].id, card_message }] });
+  assert.equal(await stockOf(cardId), 48);
+  expectStatus(await write(''), 200);
+  assert.equal(await stockOf(cardId), 50);
+  expectStatus(await write('Thương tặng'), 200);
+  assert.equal(await stockOf(cardId), 48);
+  await advance(order.id, 'CANCELLED');
+  assert.equal(await stockOf(cardId), 50);
+  await db.query('UPDATE combos SET card_product_id = ? WHERE id = ?', [old[0].card_product_id, combo.id]);
+});
+
+test('FIX-65: the order limit counts both addresses of the order service', async () => {
+  const express = require('express');
+  const { applyRateLimits } = require('../src/middlewares/rateLimit.middleware');
+  const mini = express();
+  applyRateLimits(mini, { orders: 2 });
+  mini.use((q, s) => s.json({ ok: true }));
+  const srv = http.createServer(mini);
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const post = async (path) => (await fetch(`http://127.0.0.1:${srv.address().port}${path}`, { method: 'POST' })).status;
+  const seen = [await post('/api/orders'), await post('/api/payments'), await post('/api/payments'), await post('/api/orders')];
+  await new Promise((resolve) => srv.close(resolve));
+  assert.deepEqual(seen, [200, 200, 429, 429]);
+});
+
+test('FIX-66: one code per request burst, and a finished lock gives back all tries', async () => {
+  const body = { full_name: 'Khách Bấm Nhanh', email: 'burst66@test.vn', password: 'Password123', phone: '0901234567' };
+  const replies = await Promise.all([1, 2, 3, 4, 5].map(() => req('POST', '/api/auth/register/request-otp', { body })));
+  assert.deepEqual(replies.map((r) => r.status).sort(), [200, 429, 429, 429, 429]);
+
+  const wrong = () => req('POST', '/api/auth/login', { body: { email: 'staff61@test.vn', password: 'sai' } });
+  for (let i = 0; i < 4; i += 1) assert.equal((await wrong()).status, 401);
+  assert.equal((await wrong()).status, 429);
+  await db.query("UPDATE users SET locked_until = '2020-01-01 00:00:00' WHERE email = 'staff61@test.vn'");
+  for (let i = 0; i < 4; i += 1) assert.equal((await wrong()).status, 401);
+  assert.equal((await wrong()).status, 429);
+});
+
+test('FIX-67: old district addresses pay the right price, and a switched-off area is refused instead of free', async () => {
+  const areas = require('../src/utils/deliveryAreas');
+  const web = await import('../../frontend/src/utils/vnLocations.js');
+  const cases = [
+    ['Thành phố Vũng Tàu', '', false], ['TP. Thủ Dầu Một', 'Phường Phú Hòa', false], ['Huyện Long Điền', '', false], ['Thị xã Phú Mỹ', '', false],
+    ['Quận 1', '', true], ['Quận Tân Phú', 'Phường Tân Thành', true], ['Thành phố Thủ Đức', '', true], ['Huyện Cần Giờ', '', true], ['', 'Phường Sài Gòn', true],
+  ];
+  for (const [district, ward, inner] of cases) {
+    const address = { province: areas.HCMC, district, ward };
+    assert.equal(areas.resolveDeliveryHub(address) === 'Ho Chi Minh', inner, district);
+    assert.equal(web.deliveryHubOf(address) === 'Ho Chi Minh', inner, district);
+  }
+  for (const [district, far] of [['Cần Giờ', true], ['Huyện Củ Chi', true], ['Bình Chánh', false], ['Quận 7', false]]) {
+    assert.equal(areas.isExpressExcluded({ district }, areas.DEFAULT_EXPRESS_EXCLUDED), far, district);
+    assert.equal(web.isExpressExcluded({ district }, areas.DEFAULT_EXPRESS_EXCLUDED), far, district);
+  }
+  const { order } = await placeOrder({ ...ONE_GIFT, shipping_address: '12 Đường A, Phường 1, Thành phố Vũng Tàu, TP. Hồ Chí Minh' });
+  assert.equal(order.shipping_method_id, await methodId('OUTER_STD'));
+
+  await db.query("UPDATE shipping_methods SET is_active = 0 WHERE zone = 'outer_province'");
+  const hanoi = { ...ONE_GIFT, shipping_address: undefined, shipping_province: 'Hà Nội', shipping_ward: 'Phường Ba Đình', shipping_street: '12 Đường A' };
+  const refused = await asCustomer('POST', '/api/orders', orderBody(hanoi));
+  await db.query("UPDATE shipping_methods SET is_active = 1 WHERE zone = 'outer_province'");
+  expectStatus(refused, 400);
+  assert.match(refused.json.message, /tạm ngưng giao/);
+});
+
+test('FIX-69: saving the same product form three times at once changes the stock once', async () => {
+  const before = await stockOf(20);
+  const replies = await Promise.all([1, 2, 3].map(() => asAdmin('PUT', '/api/admin/products/20', { stock: before + 10 })));
+  assert.deepEqual(replies.map((r) => r.status), [200, 200, 200]);
+  assert.equal(await stockOf(20), before + 10);
+  expectStatus(await asAdmin('PUT', '/api/admin/products/20', { price: 99000 }), 200);
+  assert.equal(await stockOf(20), before + 10);
+  const [logs] = await db.query("SELECT SUM(change_qty) AS n FROM inventory_logs WHERE product_id = 20 AND reason = 'Sửa tồn kho trong form sản phẩm'");
+  assert.equal(Number(logs[0].n), 10);
+});
+
+test('FIX-72: a free replacement is not counted as a sale', async () => {
+  const sold = async () => Number((await req('GET', '/api/products/18')).json.data.sold_count);
+  const id = await completedOrder(ONE_GIFT);
+  const before = await sold();
+  const rid = await approvedReturn(id, {}, 'RESEND');
+  const made = await asAdmin('POST', `/api/returns/admin/${rid}/replacement`, { items: [{ product_id: 18, quantity: 1 }] });
+  await advance(made.json.data.replacement_order_id, 'PACKING', 'SHIPPING', 'COMPLETED');
+  assert.equal(await sold(), before);
+});
+
+test('FIX-73: returning all goods cancels the sale even when the delivery fee is kept', async () => {
+  const used = await newVoucher('RETURN73', { usage_limit: 1 });
+  const before = await dashboard();
+  const { order } = await placeOrder({ ...ONE_GIFT, voucher_code: 'RETURN73' });
+  const fee = Number(order.shipping_fee);
+  const goods = Number(order.subtotal) - Number(order.discount_amount);
+  assert.ok(fee > 0 && goods > 0 && Number(order.discount_amount) > 0);
+  await advance(order.id, 'CONFIRMED', 'PACKING', 'SHIPPING', 'COMPLETED');
+  const stock = await stockOf(18);
+  const rid = await approvedReturn(order.id, {}, 'REFUND');
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: goods, refund_reference: 'FT73', restock_items: [{ product_id: 18, quantity: 1 }] }), 200);
+
+  const row = await orderRow(order.id);
+  assert.deepEqual(
+    [row.status, row.payment_status, row.refund_status, Number(row.refund_amount_actual), Number(row.partial_refund_amount)],
+    ['REFUNDED', 'REFUNDED', 'REFUNDED', goods, 0]
+  );
+  assert.equal(await stockOf(18), stock + 1);
+  assert.equal(await used(), 0, 'the voucher can be used again');
+  const after = await dashboard();
+  assert.equal(after.completed_orders, before.completed_orders);
+  assert.equal(after.net_product_revenue, before.net_product_revenue);
+  assert.equal(after.gross_profit, before.gross_profit);
+  assert.equal(after.shipping_collected - before.shipping_collected, fee);
+  assert.equal(after.realized_revenue - before.realized_revenue, fee);
+  assert.equal(after.actual_refunded_amount - before.actual_refunded_amount, goods);
+});
+
+test('FIX-73: one đồng below the value of the goods is still a partial refund', async () => {
+  const id = await completedOrder(ONE_GIFT);
+  const order = await orderRow(id);
+  const rid = await approvedReturn(id, {}, 'REFUND');
+  const amount = Number(order.subtotal) - Number(order.discount_amount) - 1;
+  expectStatus(await asAdmin('PATCH', `/api/returns/admin/${rid}`, { status: 'REFUNDED', refund_amount: amount, refund_reference: 'FT73B', restock_items: [] }), 200);
+  const row = await orderRow(id);
+  assert.deepEqual([row.status, row.refund_status, Number(row.partial_refund_amount)], ['COMPLETED', 'PARTIAL_REFUNDED', amount]);
+});
+
+test('FIX-73: a free replacement is left out of the daily orders and the best sellers', async () => {
+  const load = async () => (await asAdmin('GET', '/api/admin/analytics/dashboard')).json.data;
+  const count = (d) => d.daily_trend.reduce((sum, day) => sum + day.orders, 0);
+  const sold = (d) => d.top_products.reduce((sum, p) => sum + Number(p.total_sold), 0);
+  const id = await completedOrder(ONE_GIFT);
+  const before = await load();
+  const rid = await approvedReturn(id, {}, 'RESEND');
+  const made = await asAdmin('POST', `/api/returns/admin/${rid}/replacement`, { items: [{ product_id: 18, quantity: 1 }] });
+  await advance(made.json.data.replacement_order_id, 'PACKING', 'SHIPPING', 'COMPLETED');
+  const after = await load();
+  assert.equal(count(after), count(before));
+  assert.equal(sold(after), sold(before));
+});
+
+test('P0-PREDEPLOY: /api/payments split blocks POST /api/payments & duplicated admin routes (404)', async () => {
+  const postPay = await req('POST', '/api/payments', {
+    token: customerToken,
+    body: orderBody(ONE_GIFT),
+  });
+  assert.equal(postPay.status, 404);
+
+  const dupAdmin = await req('GET', '/api/payments/admin/all', { token: adminToken });
+  assert.equal(dupAdmin.status, 404);
+
+  const modeRes = await req('GET', '/api/payments/vnpay/mode');
+  assert.equal(modeRes.status, 200);
+});
+
+test('P0-PREDEPLOY: VNPay session & sandbox-complete enforce requireAuth and owner/admin RBAC', async () => {
+  const placed = await placeOrder({ ...ONE_GIFT, payment_method: 'VNPAY' }, customerToken);
+  const txnRef = placed.txn_ref;
+
+  // GET /vnpay/session/:txnRef rejects unauthenticated (401) and other customer (403)
+  assert.equal((await req('GET', `/api/payments/vnpay/session/${txnRef}`)).status, 401);
+  assert.equal((await req('GET', `/api/payments/vnpay/session/${txnRef}`, { token: secondCustomerToken })).status, 403);
+  // Allows owner and admin (200)
+  assert.equal((await req('GET', `/api/payments/vnpay/session/${txnRef}`, { token: customerToken })).status, 200);
+  assert.equal((await req('GET', `/api/payments/vnpay/session/${txnRef}`, { token: adminToken })).status, 200);
+
+  // POST /vnpay/sandbox-complete rejects unauthenticated (401) and other customer (403)
+  const body = { vnp_TxnRef: txnRef, vnp_BankCode: 'NCB', vnp_ResponseCode: '00' };
+  assert.equal((await req('POST', '/api/payments/vnpay/sandbox-complete', { body })).status, 401);
+  assert.equal((await req('POST', '/api/payments/vnpay/sandbox-complete', { token: secondCustomerToken, body })).status, 403);
+  // Allows owner (200)
+  assert.equal((await req('POST', '/api/payments/vnpay/sandbox-complete', { token: customerToken, body })).status, 200);
+  // Allows admin (200) on a separate pending VNPay order
+  const placed2 = await placeOrder({ ...ONE_GIFT, payment_method: 'VNPAY' }, customerToken);
+  assert.equal(
+    (await req('POST', '/api/payments/vnpay/sandbox-complete', {
+      token: adminToken,
+      body: { vnp_TxnRef: placed2.txn_ref, vnp_BankCode: 'NCB', vnp_ResponseCode: '00' },
+    })).status,
+    200
+  );
+});
+
+test('P0-PREDEPLOY: staff cannot set REFUNDED/REFUNDING/RETURN_REQUESTED, completed_at is preserved, admin cancel preserves bank details', async () => {
+  // Create a fresh staff user
+  const reg = await registerWithGmailOtp({ full_name: 'Staff P0', email: 'staff_p0@test.vn', password: 'Password123' });
+  assert.equal(reg.status, 201);
+  expectStatus(await asAdmin('PATCH', '/api/admin/crm/staff', { email: 'staff_p0@test.vn', role: 'staff' }), 200);
+  const staffLogin = await req('POST', '/api/auth/login', { body: { email: 'staff_p0@test.vn', password: 'Password123' } });
+  const staffToken = staffLogin.json.data.token;
+
+  // 1. Staff cannot transition to RETURN_REQUESTED, REFUNDING, or REFUNDED via PATCH /orders/admin/:id/status
+  const oid = await completedOrder(ONE_GIFT);
+  expectStatus(await changeStatus(staffToken, oid, 'RETURN_REQUESTED'), 400);
+  expectStatus(await changeStatus(staffToken, oid, 'REFUNDING'), 400);
+  expectStatus(await changeStatus(staffToken, oid, 'REFUNDED'), 400);
+  await approvedReturn(oid, {}, 'REFUND');
+  expectStatus(await changeStatus(staffToken, oid, 'REFUNDED'), 400);
+
+  // 2. completed_at is NEVER overwritten if already non-null (COALESCE(completed_at, NOW()))
+  const { order: shipOrder } = await placeOrder(ONE_GIFT);
+  await advance(shipOrder.id, 'CONFIRMED', 'PACKING', 'SHIPPING');
+  const sentinelTs = '2026-01-15 10:20:30';
+  await db.query('UPDATE orders SET completed_at = ? WHERE id = ?', [sentinelTs, shipOrder.id]);
+  expectStatus(await asAdmin('PATCH', `/api/orders/admin/${shipOrder.id}/status`, { status: 'COMPLETED' }), 200);
+  // SQLite returns text, MySQL returns a Date
+  const { parseOrderUtcMs } = require('../src/modules/order/order.service');
+  assert.equal(parseOrderUtcMs((await orderRow(shipOrder.id)).completed_at), Date.UTC(2026, 0, 15, 10, 20, 30));
+
+  // 3. Admin cancel without bank fields preserves existing refund_bank_name/account/holder
+  const placedPaid = await placeOrder({ ...ONE_GIFT, payment_method: 'VNPAY' });
+  await payVnpay(placedPaid);
+  await db.query(
+    'UPDATE orders SET refund_bank_name = ?, refund_bank_account = ?, refund_bank_holder = ? WHERE id = ?',
+    ['Vietcombank', '0123456789', 'NGUYEN MINH ANH', placedPaid.order.id]
+  );
+  const admCancel = await asAdmin('POST', `/api/orders/${placedPaid.order.id}/cancel`, { reason: 'Admin hủy theo yêu cầu' });
+  expectStatus(admCancel, 200);
+  const afterCancel = await orderRow(placedPaid.order.id);
+  assert.deepEqual(
+    [afterCancel.refund_bank_name, afterCancel.refund_bank_account, afterCancel.refund_bank_holder],
+    ['Vietcombank', '0123456789', 'NGUYEN MINH ANH']
+  );
+});
+
+test('P0-PREDEPLOY: Cần Giờ without prefix blocked from INNER_EXP & TP.HCM outer districts resolve to outer-province hub', async () => {
+  const areas = require('../src/utils/deliveryAreas');
+  const expressId = await methodId('INNER_EXP');
+
+  // 1. isExpressExcluded blocks Cần Giờ without prefix in both district and ward
+  assert.equal(areas.isExpressExcluded({ district: 'Cần Giờ' }, areas.DEFAULT_EXPRESS_EXCLUDED), true);
+  assert.equal(areas.isExpressExcluded({ ward: 'Cần Giờ' }, areas.DEFAULT_EXPRESS_EXCLUDED), true);
+  assert.equal(areas.isExpressExcluded({ district: 'Huyện Cần Giờ' }, areas.DEFAULT_EXPRESS_EXCLUDED), true);
+  assert.equal(areas.isExpressExcluded({ ward: 'Xã Cần Giờ' }, areas.DEFAULT_EXPRESS_EXCLUDED), true);
+
+  // End-to-end order check: "Cần Giờ" without "Huyện " prefix is blocked from INNER_EXP (400)
+  const blockedRes = await req('POST', '/api/orders', {
+    token: customerToken,
+    body: {
+      ...ONE_GIFT,
+      payment_method: 'COD',
+      shipping_method_id: expressId,
+      recipient_name: 'Khách Cần Giờ',
+      recipient_phone: '0909123456',
+      shipping_province: 'TP. Hồ Chí Minh',
+      shipping_district: 'Cần Giờ',
+      shipping_street: '12 Duyên Hải',
+    },
+  });
+  assert.equal(blockedRes.status, 400);
+
+  // 2. resolveDeliveryHub returns outer-province hub for all outer districts even when ward is empty
+  const outerDistricts = [
+    'Bình Dương', 'Vũng Tàu', 'Bà Rịa', 'Côn Đảo', 'Đặc khu Côn Đảo',
+    'Dĩ An', 'Thuận An', 'Thủ Dầu Một', 'Tân Uyên', 'Bến Cát',
+    'Phú Mỹ', 'Long Hải', 'Xuyên Mộc', 'Đất Đỏ', 'Châu Đức',
+    'Long Điền', 'Bàu Bàng', 'Dầu Tiếng', 'Phú Giáo', 'Bắc Tân Uyên',
+  ];
+  for (const district of outerDistricts) {
+    const hub = areas.resolveDeliveryHub({ province: 'TP. Hồ Chí Minh', district, ward: '' });
+    assert.notEqual(hub, 'Ho Chi Minh', `Expected outer-province hub for district "${district}"`);
+  }
+});
+
+test('P0-PREDEPLOY: lockSampleAccounts locks sim_user_%@giftcraft.demo independently of khachhang@giftcraft.vn', async () => {
+  const bcrypt = require('bcryptjs');
+  const { lockSampleAccounts, DEMO_CUSTOMER_PASSWORD } = require('../src/utils/demoAccounts');
+  const login = (email, password) => req('POST', '/api/auth/login', { body: { email, password } });
+
+  const [before] = await db.query(
+    "SELECT id, email, password_hash, token_version FROM users WHERE email = 'khachhang@giftcraft.vn' OR email LIKE 'sim_user_%@giftcraft.demo'"
+  );
+  assert.ok(before.some((u) => u.email === 'sim_user_1@giftcraft.demo'));
+
+  try {
+    // Change khachhang@giftcraft.vn's password to a non-sample password while sim_user_1 still has Customer@123 (with a distinct salt)
+    const customHash = await bcrypt.hash('CustomPass#2027', 10);
+    const distinctSampleHash = await bcrypt.hash(DEMO_CUSTOMER_PASSWORD, 10);
+    await db.query("UPDATE users SET password_hash = ? WHERE email = 'khachhang@giftcraft.vn'", [customHash]);
+    await db.query("UPDATE users SET password_hash = ? WHERE email = 'sim_user_1@giftcraft.demo'", [distinctSampleHash]);
+
+    const res = await lockSampleAccounts();
+    assert.ok(res.applied.includes('users.demo_customers(locked)'));
+    // khachhang@giftcraft.vn keeps its custom password, while sim_user_1 is locked
+    assert.equal((await login('khachhang@giftcraft.vn', 'CustomPass#2027')).status, 200);
+    assert.equal((await login('sim_user_1@giftcraft.demo', DEMO_CUSTOMER_PASSWORD)).status, 401);
+  } finally {
+    for (const u of before) {
+      await db.query('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [
+        u.password_hash,
+        u.token_version,
+        u.id,
+      ]);
+    }
+  }
+});
+
+test('P0-PREDEPLOY: Google Apps Script webhook (gas_webhook) mail delivery, ping verify, priority & /email-config-status', async () => {
+  const env = require('../src/config/env');
+  const fs = require('node:fs');
+  const realExists = fs.existsSync;
+  const realFetch = global.fetch;
+  const saved = { nodeEnv: env.nodeEnv, onRailway: env.onRailway, gas: env.gas, brevo: env.brevo, smtp: env.smtp };
+  const gasCalls = [];
+  let gasReply = { status: 200, body: { ok: true, messageId: 'gas-msg-1' } };
+
+  fs.existsSync = (file) => !/[\\/]backend[\\/]\.env$/.test(String(file)) && realExists(file);
+  global.fetch = async (url, opts) => {
+    if (String(url).startsWith('https://script.google.com/')) {
+      gasCalls.push({ url: String(url), method: opts?.method, redirect: opts?.redirect, body: JSON.parse(opts?.body || '{}') });
+      return {
+        ok: gasReply.status >= 200 && gasReply.status < 300,
+        status: gasReply.status,
+        text: async () => JSON.stringify(gasReply.body),
+      };
+    }
+    return realFetch(url, opts);
+  };
+
+  try {
+    Object.assign(env, {
+      nodeEnv: 'production',
+      onRailway: true,
+      gas: {
+        url: 'https://script.google.com/macros/s/TEST_DEPLOY_ID/exec',
+        secret: 'gas-secret-123',
+        senderEmail: 'shop-gas@gmail.com',
+        senderName: 'GiftCraft Shop',
+      },
+      brevo: { ...env.brevo, apiKey: 'brevo-key', senderEmail: 'shop@brevo.vn' },
+      smtp: { ...env.smtp, user: 'shop@gmail.com', pass: 'abcdabcdabcdabcd' },
+    });
+
+    // Priority: gas_webhook wins over brevo_api & gmail_smtp, and is not blocked on Railway
+    assert.equal(mailer.getMailMode(), 'gas_webhook');
+    assert.equal(mailer.isEmailConfigured(), true);
+    assert.equal(mailer.isSmtpLikelyBlocked(), false);
+
+    // /api/auth/email-config-status reports Google Apps Script
+    const cfgStatus = await req('GET', '/api/auth/email-config-status');
+    assert.equal(cfgStatus.status, 200);
+    assert.equal(cfgStatus.json.data.provider, 'Google Apps Script');
+    assert.equal(cfgStatus.json.data.smtp_configured, true);
+    assert.equal(cfgStatus.json.data.likely_blocked, false);
+
+    // verifyEmailConnection sends { secret, ping: true } and returns Google Apps Script
+    const pingRes = await mailer.verifyEmailConnection();
+    assert.deepEqual(pingRes, { configured: true, mode: 'gas_webhook', provider: 'Google Apps Script' });
+    assert.equal(gasCalls[0].redirect, 'follow');
+    assert.deepEqual(gasCalls[0].body, { secret: 'gas-secret-123', ping: true });
+
+    // deliverMail sends { secret, to, subject, text, html, name }
+    const diagRes = await mailer.sendTestDiagnosticEmail({ to: 'owner@test.vn' });
+    assert.equal(diagRes.delivered, true);
+    assert.equal(diagRes.mode, 'gas_webhook');
+    assert.equal(gasCalls[1].body.secret, 'gas-secret-123');
+    assert.equal(gasCalls[1].body.to, 'owner@test.vn');
+    assert.equal(gasCalls[1].body.name, 'GiftCraft Shop');
+    assert.ok(gasCalls[1].body.subject && gasCalls[1].body.text && gasCalls[1].body.html);
+
+    // Admin urgent alert uses GAS_SENDER_EMAIL when ADMIN_ALERT_EMAIL is unset
+    const savedAlert = process.env.ADMIN_ALERT_EMAIL;
+    delete process.env.ADMIN_ALERT_EMAIL;
+    try {
+      await mailer.sendAdminUrgentAlertEmail({ type: 'TEST', title: 'Test alert', message: 'Check inbox' });
+      assert.equal(gasCalls[2].body.to, 'shop-gas@gmail.com');
+    } finally {
+      if (savedAlert !== undefined) process.env.ADMIN_ALERT_EMAIL = savedAlert;
+    }
+
+    // Error handling: !res.ok or !data.ok throws AppError(502)
+    gasReply = { status: 200, body: { ok: false, error: 'Invalid secret' } };
+    await assert.rejects(mailer.verifyEmailConnection(), (err) => err.statusCode === 502 && /Invalid secret/.test(err.message));
+
+    gasReply = { status: 500, body: {} };
+    await assert.rejects(mailer.sendTestDiagnosticEmail({ to: 'owner@test.vn' }), (err) => err.statusCode === 502);
+
+    // Non-HTTPS URL does not activate gas_webhook
+    env.gas = { ...env.gas, url: 'http://insecure.example.com/exec' };
+    assert.equal(mailer.getMailMode(), 'brevo_api');
+  } finally {
+    global.fetch = realFetch;
+    fs.existsSync = realExists;
+    Object.assign(env, saved);
+  }
+});
+
+// Hosting on Render or Railway (FIX-74)
+test('FIX-74: visitors are told apart on Render and Railway, and a forged address is ignored elsewhere', async () => {
+  const express = require('express');
+  const env = require('../src/config/env');
+  const { applyRateLimits } = require('../src/middlewares/rateLimit.middleware');
+  const mini = express();
+  mini.set('trust proxy', 1);
+  applyRateLimits(mini, { credentialFailures: 2 });
+  mini.post('/api/auth/login', (r, res) => res.sendStatus(401));
+  const miniServer = http.createServer(mini);
+  await new Promise((resolve) => miniServer.listen(0, '127.0.0.1', resolve));
+  const wrongLogin = async (visitor, header = 'X-Real-IP') =>
+    (await fetch(`http://127.0.0.1:${miniServer.address().port}/api/auth/login`, {
+      method: 'POST',
+      // The last hop is always the same machine of the host
+      headers: { [header]: visitor, 'X-Forwarded-For': `${visitor}, 152.233.0.1` },
+    })).status;
+
+  const before = { onRailway: env.onRailway, onRender: env.onRender };
+  try {
+    Object.assign(env, { onRailway: true, onRender: false });
+    assert.deepEqual([await wrongLogin('14.161.1.1'), await wrongLogin('14.161.1.1'), await wrongLogin('14.161.1.1')], [401, 401, 429]);
+    assert.equal(await wrongLogin('14.161.2.2'), 401, 'another visitor is not locked out');
+
+    Object.assign(env, { onRailway: false, onRender: true });
+    const cf = 'CF-Connecting-IP';
+    assert.deepEqual([await wrongLogin('14.161.3.3', cf), await wrongLogin('14.161.3.3', cf), await wrongLogin('14.161.3.3', cf)], [401, 401, 429]);
+    assert.equal(await wrongLogin('14.161.4.4', cf), 401, 'another visitor is not locked out');
+
+    env.onRender = false;
+    assert.deepEqual([await wrongLogin('1.1.1.1'), await wrongLogin('2.2.2.2'), await wrongLogin('3.3.3.3')], [401, 401, 429]);
+  } finally {
+    Object.assign(env, before);
+    await new Promise((resolve) => miniServer.close(resolve));
+  }
 });

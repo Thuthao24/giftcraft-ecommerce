@@ -13,6 +13,19 @@ export function freeshipMethod(methods, hub) {
     .sort((a, b) => Number(a.fee) - Number(b.fee))[0];
 }
 
+// "500k", "1,2 triệu"
+const shortMoney = (amount) =>
+  amount >= 1000000 ? `${(amount / 1000000).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} triệu` : `${(amount / 1000).toLocaleString('vi-VN')}k`;
+
+// Banner wording from the live shipping settings; empty until they load or when nothing is offered
+export function freeshipSlogan(methods, hub) {
+  const method = freeshipMethod(methods, hub);
+  if (!method) return '';
+  const cap = Number(method.max_freeship_discount || 0);
+  const benefit = cap > 0 && cap < Number(method.fee) ? `Giảm ${shortMoney(cap)} phí giao` : 'Freeship';
+  return `${benefit} từ ${shortMoney(Number(method.free_shipping_threshold))}`;
+}
+
 export function useShippingMethods() {
   const [methods, setMethods] = useState([]);
   useEffect(() => {

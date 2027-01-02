@@ -15,7 +15,7 @@ export default function Footer() {
             <Gift className="w-4 h-4 text-brand-500" aria-hidden="true" />
             <span>{STORE_CONTACT.brandName} Admin Portal</span>
           </div>
-          <div>© 2026 {STORE_CONTACT.brandName} — Quà tặng cá nhân hóa. Bảo lưu mọi quyền.</div>
+          <div>© {new Date().getFullYear()} {STORE_CONTACT.brandName} — Quà tặng cá nhân hóa. Bảo lưu mọi quyền.</div>
         </div>
       </footer>
     );
@@ -90,22 +90,17 @@ export default function Footer() {
               <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
               Zalo CSKH
             </a>
-            <a
-              href={STORE_CONTACT.facebookUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="max-lg:min-h-[44px] inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
-            >
-              Facebook
-            </a>
-            <a
-              href={STORE_CONTACT.instagramUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="max-lg:min-h-[44px] inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
-            >
-              Instagram
-            </a>
+            {[['Facebook', STORE_CONTACT.facebookUrl], ['Instagram', STORE_CONTACT.instagramUrl]].filter(([, url]) => url).map(([label, url]) => (
+              <a
+                key={label}
+                href={url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="max-lg:min-h-[44px] inline-flex items-center px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 transition-colors"
+              >
+                {label}
+              </a>
+            ))}
           </div>
         </div>
 
@@ -137,7 +132,8 @@ export default function Footer() {
       </div>
 
       <div className="border-t border-slate-800 py-4 px-4 text-center text-xs text-slate-400">
-        © 2026 {STORE_CONTACT.brandName} — Quà tặng cá nhân hóa. Bảo lưu mọi quyền.
+        <p className="mb-1">Cổng thanh toán VNPay trên web đang là bản thử nghiệm, không trừ tiền thật.</p>
+        © {new Date().getFullYear()} {STORE_CONTACT.brandName} — Quà tặng cá nhân hóa. Bảo lưu mọi quyền.
       </div>
     </footer>
   );

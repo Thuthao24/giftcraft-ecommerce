@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { mediaUrl } from '../utils/media';
 
 export const FALLBACK_IMAGE_URL = '/images/fallback-product.svg';
 
@@ -10,7 +11,7 @@ export function resolveImageUrl(rawUrl) {
   if (driveMatch) {
     return `https://drive.google.com/thumbnail?id=${driveMatch[1]}&sz=w800`;
   }
-  return url;
+  return mediaUrl(url);
 }
 
 export default function ProductImage({

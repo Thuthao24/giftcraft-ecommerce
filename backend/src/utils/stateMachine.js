@@ -13,6 +13,22 @@ const ORDER_STATUSES = {
   REFUNDED: 'REFUNDED',
 };
 
+// What customers and staff read; codes such as PENDING_REFUND never appear on screen
+const ORDER_STATUS_LABELS = {
+  PENDING_PAYMENT: 'Chờ thanh toán',
+  PENDING_CONFIRMATION: 'Chờ xác nhận',
+  CONFIRMED: 'Đã xác nhận',
+  PACKING: 'Đang đóng gói',
+  SHIPPING: 'Đang giao hàng',
+  COMPLETED: 'Hoàn thành',
+  DELIVERY_FAILED: 'Giao thất bại',
+  PAYMENT_FAILED: 'Chưa thanh toán được',
+  CANCELLED: 'Đã hủy',
+  RETURN_REQUESTED: 'Yêu cầu đổi trả',
+  REFUNDING: 'Đang hoàn tiền',
+  REFUNDED: 'Đã hoàn tiền',
+};
+
 const ALLOWED_TRANSITIONS = {
   PENDING_PAYMENT: ['CONFIRMED', 'PAYMENT_FAILED', 'CANCELLED'],
   PENDING_CONFIRMATION: ['CONFIRMED', 'CANCELLED'],
@@ -31,8 +47,6 @@ const ALLOWED_TRANSITIONS = {
 // FIX-05: Only CANCELLED and PAYMENT_FAILED auto-restock immediately.
 // DELIVERY_FAILED sets return_stock_pending = 1 until Admin confirms physical return receipt.
 const RESTOCK_STATUSES = new Set(['CANCELLED', 'PAYMENT_FAILED']);
-// Customer can ONLY self-cancel BEFORE the shop confirms the order!
-const CUSTOMER_CANCELLABLE = new Set(['PENDING_PAYMENT', 'PENDING_CONFIRMATION']);
 const CANCEL_WINDOW_MINUTES = 30;
 const PAYMENT_EXPIRE_MINUTES = 15;
 
@@ -43,9 +57,9 @@ function canTransition(fromStatus, toStatus) {
 
 module.exports = {
   ORDER_STATUSES,
+  ORDER_STATUS_LABELS,
   ALLOWED_TRANSITIONS,
   RESTOCK_STATUSES,
-  CUSTOMER_CANCELLABLE,
   CANCEL_WINDOW_MINUTES,
   PAYMENT_EXPIRE_MINUTES,
   canTransition,

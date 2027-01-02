@@ -3,8 +3,9 @@ import Modal from './Modal';
 
 const OTHER = 'Lý do khác';
 
-// Two-step confirmation that always records why the action was taken
-export default function ReasonDialog({ title, description, reasons, confirmLabel, onConfirm, onClose }) {
+// Two-step confirmation that always records why the action was taken.
+// `children` adds fields below the reason; `check` returns what is still wrong with them.
+export default function ReasonDialog({ title, description, reasons, confirmLabel, onConfirm, onClose, children = null, check = () => '' }) {
   const [reason, setReason] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -13,8 +14,10 @@ export default function ReasonDialog({ title, description, reasons, confirmLabel
   const finalReason = [reason === OTHER ? '' : reason, note.trim()].filter(Boolean).join(' – ');
 
   const submit = async () => {
+    const problem = check();
+    setError(problem);
+    if (problem) return;
     setBusy(true);
-    setError('');
     try {
       await onConfirm(finalReason);
     } catch (err) {
@@ -76,6 +79,7 @@ export default function ReasonDialog({ title, description, reasons, confirmLabel
           className="mt-1 w-full px-3 py-2 rounded-xl border border-slate-300 text-base sm:text-sm font-normal"
         />
       </label>
+      {children && <div className="mt-4">{children}</div>}
       {error && <p role="alert" className="mt-2 text-xs font-medium text-red-600">{error}</p>}
     </Modal>
   );

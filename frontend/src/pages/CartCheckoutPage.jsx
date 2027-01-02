@@ -2,22 +2,35 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertTriangle, Clock, Loader2, ShieldCheck, Ticket } from 'lucide-react';
 import api, { formatVND } from '../api/client';
-import { toBoxConfig, useCart } from '../context/CartContext';
+import { toBoxConfig, upgradeIds, useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import AddonSuggestions from '../components/cart/AddonSuggestions';
 import CartLines, { toCartLines } from '../components/cart/CartLines';
 import RecipientSection from '../components/cart/RecipientSection';
 import ShippingMethodPicker from '../components/cart/ShippingMethodPicker';
 import VoucherPanel, { useVoucher } from '../components/cart/VoucherPanel';
-import { fieldClass, labelClass } from '../components/AddressFields';
+import { FieldError, fieldClass, getFieldClass, labelClass } from '../components/AddressFields';
 import FreeshipBar from '../components/FreeshipBar';
+import Modal from '../components/Modal';
 import { isShopAccount } from '../utils/adminNav';
-import { DELIVERY_SLOTS, formatDay, isSlotOpen, resolveSchedule, vietnamClock } from '../utils/delivery';
-import { cleanPhone, EMPTY_RECIPIENT, isValidPhone, recipientError } from '../utils/recipient';
+import { DELIVERY_SLOTS, formatDay, isSlotOpen, lastBookableDay, resolveSchedule, vietnamClock } from '../utils/delivery';
+import { cleanPhone, EMPTY_RECIPIENT, isValidPhone, recipientErrors } from '../utils/recipient';
 import { freeshipMethod, methodsForHub, shippingFeeFor, useShippingMethods } from '../utils/shipping';
-import { hubToDefaultProvince, parseStructuredAddress, provinceToHub, VN_PROVINCES } from '../utils/vnLocations';
+import { useShopSettings } from '../utils/settings';
+import { deliveryHubOf, hubToDefaultProvince, isExpressExcluded, isKnownProvince, parseStructuredAddress } from '../utils/vnLocations';
 
 const LINE_KIND = { items: 'product', combos: 'combo', custom_boxes: 'custom_box' };
+const CHECKOUT_FIELD_ORDER = [
+  'sender_name',
+  'sender_phone',
+  'recipient_name',
+  'recipient_phone',
+  'province',
+  'ward',
+  'street',
+  'shipping_method',
+  'delivery_date',
+];
 
 // Stock conflicts that still exist when only the ticked lines are counted
 function conflictsAmong(conflicts, lines) {
@@ -43,6 +56,7 @@ const addressOf = (a) => ({
   recipient_name: a.recipient_name || '',
   recipient_phone: a.recipient_phone || '',
   province: a.province || '',
+  ward: a.ward || '',
   district: a.district || '',
   street: a.street || '',
 });
@@ -53,10 +67,11 @@ export default function CartCheckoutPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const shippingMethods = useShippingMethods();
+  const settings = useShopSettings();
 
   const lines = useMemo(() => toCartLines(cart), [cart]);
   const [unticked, setUnticked] = useState(() => new Set());
-  const isSelected = (key) => !unticked.has(key);
+  const isSelected = (key) => !unticked.has(key) && !lines.find((l) => l.key === key)?.line.unavailable;
   const selectedLines = lines.filter((l) => isSelected(l.key));
   const subtotal = selectedLines.reduce((sum, l) => sum + l.unitPrice * l.line.quantity, 0);
 
@@ -68,6 +83,7 @@ export default function CartCheckoutPage() {
   const mode = isGift ? 'gift' : 'self';
   const recipient = recipients[mode];
   const [sender, setSender] = useState({ name: '', phone: '' });
+  const [formKey, setFormKey] = useState(0);
   const [addresses, setAddresses] = useState([]);
   const [saveAddress, setSaveAddress] = useState(false);
   const [hidePriceChoice, setHidePriceChoice] = useState(false);
@@ -76,12 +92,38 @@ export default function CartCheckoutPage() {
   const [methodId, setMethodId] = useState(null);
   const [wantedDate, setWantedDate] = useState('');
   const [wantedSlot, setWantedSlot] = useState(DELIVERY_SLOTS[1].value);
-  const [paymentChoice, setPaymentChoice] = useState('COD');
-  const paymentMethod = hidePrice ? 'VNPAY' : paymentChoice;
+  const [paymentChoice, setPaymentChoice] = useState('');
+  // FIX-34: a gift is paid by the sender unless they confirm otherwise
+  const paymentMethod = hidePrice ? 'VNPAY' : paymentChoice || (isGift ? 'VNPAY' : 'COD');
+  const [askGiftCod, setAskGiftCod] = useState(false);
+  const [newTotal, setNewTotal] = useState(null); // { before, after } when the price changed while the page was open
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
   const attemptRef = useRef({ body: '', key: '' });
   const [, tick] = useState(0);
+
+  const clearFieldErrors = (...keys) => {
+    setFieldErrors((prev) => {
+      if (!keys.some((k) => prev[k])) return prev;
+      const next = { ...prev };
+      keys.forEach((k) => delete next[k]);
+      return next;
+    });
+  };
+
+  const focusField = (fieldKey) => {
+    if (!fieldKey) return;
+    let el = document.getElementById(`checkout-${fieldKey}`);
+    if (el?.disabled && fieldKey === 'ward') {
+      el = document.getElementById('checkout-province') || el;
+    }
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!el.disabled && typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+    }
+  };
 
   // Delivery slots close while the page stays open
   useEffect(() => {
@@ -89,7 +131,7 @@ export default function CartCheckoutPage() {
     return () => clearInterval(timer);
   }, []);
 
-  // "Mua ngay" ticks only the product the customer just chose
+  // "Mua ngay" ticks only the product or box the customer just chose
   const buyNow = location.state?.buyNow;
   useEffect(() => {
     if (!buyNow || !cartReady || !lines.some((l) => l.key === buyNow)) return;
@@ -99,13 +141,23 @@ export default function CartCheckoutPage() {
 
   const changeRecipient = (patch, target = mode) => {
     setRecipients((prev) => ({ ...prev, [target]: { ...prev[target], ...patch } }));
-    if (patch.province) setHub(provinceToHub(patch.province));
+    const next = { ...recipients[target], ...patch };
+    if (next.province) setHub(deliveryHubOf(next));
+    if (target === mode) {
+      const toClear = Object.keys(patch).filter((k) => k !== 'district');
+      if ('province' in patch) toClear.push('ward', 'shipping_method');
+      if ('district' in patch && String(patch.district || '').trim().length >= 2) toClear.push('ward');
+      if (toClear.length) clearFieldErrors(...toClear);
+    }
   };
 
   const changeGift = (gift) => {
     setIsGift(gift);
-    const { province } = recipients[gift ? 'gift' : 'self'];
-    if (province) setHub(provinceToHub(province));
+    setPaymentChoice('');
+    setFormKey((n) => n + 1);
+    clearFieldErrors('sender_name', 'sender_phone', 'recipient_name', 'recipient_phone', 'province', 'ward', 'street');
+    const next = recipients[gift ? 'gift' : 'self'];
+    if (next.province) setHub(deliveryHubOf(next));
   };
 
   // Prefill from the address book, or from the single address of older profiles
@@ -135,7 +187,7 @@ export default function CartCheckoutPage() {
           return;
         }
         const old = parseStructuredAddress(user.default_address);
-        prefill(VN_PROVINCES.includes(old.province) ? old : {});
+        prefill(isKnownProvince(old.province) ? old : {});
       });
     return () => {
       current = false;
@@ -146,8 +198,8 @@ export default function CartCheckoutPage() {
   useEffect(() => {
     setRecipients((prev) => {
       const now = prev[mode];
-      if (provinceToHub(now.province) === hub) return prev;
-      return { ...prev, [mode]: { ...now, province: hubToDefaultProvince(hub), district: '' } };
+      if (deliveryHubOf(now) === hub) return prev;
+      return { ...prev, [mode]: { ...now, province: hubToDefaultProvince(hub), ward: '', district: '' } };
     });
   }, [hub]);
 
@@ -155,10 +207,14 @@ export default function CartCheckoutPage() {
   const discount = voucher.applied?.discount_amount || 0;
   const netAmount = Math.max(0, subtotal - discount);
 
-  const effectiveHub = recipient.province ? provinceToHub(recipient.province) : hub;
+  const effectiveHub = recipient.province ? deliveryHubOf(recipient) : hub;
   const isInnerCity = effectiveHub === 'Ho Chi Minh';
   const methods = methodsForHub(shippingMethods, effectiveHub);
-  const method = methods.find((m) => Number(m.id) === Number(methodId)) || methods[0];
+  const blockedMethods = isExpressExcluded(recipient, settings.express_excluded_areas)
+    ? { INNER_EXP: `${recipient.ward || recipient.district} ở xa nên chưa có giao hỏa tốc` }
+    : {};
+  const usableMethods = methods.filter((m) => !blockedMethods[m.code]);
+  const method = usableMethods.find((m) => Number(m.id) === Number(methodId)) || usableMethods[0];
   const shippingFee = shippingFeeFor(method, netAmount);
   const total = netAmount + shippingFee;
 
@@ -166,28 +222,57 @@ export default function CartCheckoutPage() {
   const isExpress = method?.code === 'INNER_EXP';
   const schedule = resolveSchedule({ isInnerCity, isExpress, date: wantedDate, slot: wantedSlot, clock });
 
+  const lastDay = lastBookableDay(clock.today, settings.delivery_max_days);
+  const tooFar = schedule.date > lastDay;
+  const tooFarMessage = `GiftCraft nhận đặt trước tối đa ${settings.delivery_max_days} ngày. Ngày giao muộn nhất là ${formatDay(lastDay)}.`;
+  const deliveryDateError = fieldErrors.delivery_date || (tooFar ? tooFarMessage : '');
+
+  useEffect(() => {
+    if (method) clearFieldErrors('shipping_method');
+  }, [method?.id]);
+
   const barMethod = Number(method?.fee) > 0 ? method : freeshipMethod(shippingMethods, effectiveHub);
   const freeshipMissing = Math.max(0, Number(barMethod?.free_shipping_threshold || 0) - netAmount);
   const voucherMissing = Number(voucher.next?.shortfall_amount || 0);
 
+  // FIX-46: a suggested gift must reach the offer after the voucher is recalculated on the bigger order
+  const reachesOffer = (price) => {
+    const amount = subtotal + price;
+    if (freeshipMissing > 0) return amount - voucher.discountAt(amount) >= Number(barMethod.free_shipping_threshold);
+    return price >= voucherMissing;
+  };
+  const offerGoal = freeshipMissing > 0 ? 'được ưu đãi phí giao' : voucherMissing > 0 ? `dùng được mã ${voucher.next.code}` : '';
+
   const conflicts = conflictsAmong(stockConflicts, selectedLines);
 
-  const submit = async (e) => {
-    e.preventDefault();
-    const problem =
-      recipientError(recipient) ||
-      (isGift && sender.name.trim().length < 2 && 'Nhập tên người gửi.') ||
-      (isGift && !isValidPhone(sender.phone) && 'Số điện thoại người gửi cần 10–11 chữ số.') ||
-      (!method && 'Chưa tải được phương thức giao hàng. Vui lòng tải lại trang.');
-    if (problem) {
-      setError(problem);
+  const submit = async (agreedTotal) => {
+    const nextErrors = {};
+    if (isGift) {
+      if (sender.name.trim().length < 2) nextErrors.sender_name = 'Nhập tên người gửi.';
+      if (!isValidPhone(sender.phone)) nextErrors.sender_phone = 'Số điện thoại người gửi cần 10–11 chữ số.';
+    }
+    Object.assign(nextErrors, recipientErrors(recipient));
+    if (!method) {
+      nextErrors.shipping_method = shippingMethods.length
+        ? 'Cửa hàng đang tạm ngưng giao tới khu vực này. Vui lòng chọn địa chỉ khác hoặc liên hệ cửa hàng.'
+        : 'Chưa tải được phương thức giao hàng. Vui lòng tải lại trang.';
+    }
+    if (tooFar) nextErrors.delivery_date = tooFarMessage;
+
+    if (Object.keys(nextErrors).length > 0) {
+      setFieldErrors(nextErrors);
+      setError('');
+      const firstInvalid = CHECKOUT_FIELD_ORDER.find((key) => nextErrors[key]);
+      requestAnimationFrame(() => focusField(firstInvalid));
       return;
     }
+
+    setFieldErrors({});
 
     const chosen = (kind) => selectedLines.filter((l) => l.kind === kind).map((l) => l.line);
     const body = {
       items: chosen('items').map((i) => ({ product_id: i.product_id, quantity: i.quantity })),
-      combos: chosen('combos').map((c) => ({ combo_id: c.combo_id, quantity: c.quantity, card_message: c.card_message || '' })),
+      combos: chosen('combos').map((c) => ({ combo_id: c.combo_id, quantity: c.quantity, card_message: c.card_message || '', upgrade_ids: upgradeIds(c) })),
       custom_boxes: chosen('custom_boxes').map((b) => ({ ...toBoxConfig(b), quantity: b.quantity })),
       cart_item_ids: selectedLines.map((l) => l.line.cart_item_id).filter(Boolean),
       voucher_code: voucher.applied?.code || '',
@@ -196,9 +281,9 @@ export default function CartCheckoutPage() {
       recipient_name: recipient.recipient_name.trim(),
       recipient_phone: cleanPhone(recipient.recipient_phone),
       shipping_province: recipient.province,
+      shipping_ward: recipient.ward.trim(),
       shipping_district: recipient.district.trim(),
       shipping_street: recipient.street.trim(),
-      delivery_hub: effectiveHub,
       delivery_date: schedule.date || null,
       delivery_time_slot: schedule.slot || null,
       delivery_note: note.trim(),
@@ -207,6 +292,7 @@ export default function CartCheckoutPage() {
       sender_name: isGift ? sender.name.trim() : '',
       sender_phone: isGift ? cleanPhone(sender.phone) : '',
       save_address: saveAddress,
+      expected_total: agreedTotal ?? total,
     };
     // Sending the same order twice (slow network, double click) must not create two orders
     const fingerprint = JSON.stringify(body);
@@ -215,6 +301,7 @@ export default function CartCheckoutPage() {
     }
 
     setError('');
+    setNewTotal(null);
     setSubmitting(true);
     try {
       const res = await api.post('/orders', body, { headers: { 'Idempotency-Key': attemptRef.current.key } });
@@ -226,7 +313,9 @@ export default function CartCheckoutPage() {
       navigate(`/order-success/${order.id}`, { replace: true });
       refreshCart();
     } catch (err) {
-      setError(err.response?.data?.message || 'Chưa đặt được hàng. Vui lòng kiểm tra mạng rồi thử lại.');
+      const details = err.response?.data?.details;
+      if (details?.code === 'TOTAL_CHANGED') setNewTotal({ before: agreedTotal ?? total, after: Number(details.total_amount) });
+      else setError(err.response?.data?.message || 'Chưa đặt được hàng. Vui lòng kiểm tra mạng rồi thử lại.');
       setSubmitting(false);
       if (err.response) refreshCart();
     }
@@ -257,6 +346,10 @@ export default function CartCheckoutPage() {
   }
 
   const canOrder = selectedLines.length > 0 && !conflicts.length;
+  const activeFieldErrors = CHECKOUT_FIELD_ORDER.filter((key) => fieldErrors[key]).map((key) => ({
+    key,
+    message: fieldErrors[key],
+  }));
   const summary = (
     <div className="space-y-1.5 text-sm">
       <div className="flex justify-between gap-2"><span>Tạm tính ({selectedLines.length} dòng)</span><span className="tabular-nums">{formatVND(subtotal)}</span></div>
@@ -314,7 +407,7 @@ export default function CartCheckoutPage() {
             onToggleAll={(all) => setUnticked(all ? new Set() : new Set(lines.map((l) => l.key)))}
             conflictFor={(entry) => conflicts.find((c) => c.keys.includes(entry.key))}
           />
-          <AddonSuggestions missingAmount={freeshipMissing || voucherMissing} />
+          <AddonSuggestions goal={offerGoal} reaches={reachesOffer} />
           {user && <VoucherPanel voucher={voucher} />}
         </div>
 
@@ -333,28 +426,83 @@ export default function CartCheckoutPage() {
               </button>
             </div>
           ) : (
-            <form onSubmit={submit} noValidate className="space-y-6">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                submit();
+              }}
+              noValidate
+              className="space-y-6"
+            >
               <RecipientSection
                 isGift={isGift}
                 onGiftChange={changeGift}
                 recipient={recipient}
+                formKey={`${mode}-${formKey}`}
                 onRecipientChange={(patch) => changeRecipient(patch)}
                 sender={sender}
-                onSenderChange={(patch) => setSender((prev) => ({ ...prev, ...patch }))}
+                onSenderChange={(patch) => {
+                  setSender((prev) => ({ ...prev, ...patch }));
+                  if ('name' in patch) clearFieldErrors('sender_name');
+                  if ('phone' in patch) clearFieldErrors('sender_phone');
+                }}
                 addresses={addresses}
-                onPickAddress={(a) => changeRecipient(addressOf(a))}
+                onPickAddress={(a) => {
+                  changeRecipient(addressOf(a));
+                  clearFieldErrors('recipient_name', 'recipient_phone', 'province', 'ward', 'street');
+                  setFormKey((n) => n + 1);
+                }}
                 saveAddress={saveAddress}
                 onSaveAddressChange={setSaveAddress}
+                errors={fieldErrors}
               />
 
               <fieldset className="space-y-3">
                 <legend className="font-bold text-slate-900 mb-3">2. Giao hàng ({isInnerCity ? 'TP.HCM' : recipient.province || 'tỉnh khác'})</legend>
-                <ShippingMethodPicker methods={methods} value={method?.id} onChange={setMethodId} netAmount={netAmount} />
+                <div
+                  id="checkout-shipping_method"
+                  tabIndex={-1}
+                  aria-invalid={fieldErrors.shipping_method ? 'true' : undefined}
+                  aria-describedby={fieldErrors.shipping_method ? 'checkout-shipping_method-error' : undefined}
+                  className={
+                    fieldErrors.shipping_method
+                      ? 'rounded-xl p-1 -m-1 border border-red-500 focus:outline-none focus:border-red-600 scroll-mt-28'
+                      : 'focus:outline-none scroll-mt-28'
+                  }
+                >
+                  <ShippingMethodPicker
+                    methods={methods}
+                    value={method?.id}
+                    onChange={(id) => {
+                      setMethodId(id);
+                      clearFieldErrors('shipping_method');
+                    }}
+                    netAmount={netAmount}
+                    blocked={blockedMethods}
+                  />
+                </div>
+                <FieldError id="checkout-shipping_method-error" message={fieldErrors.shipping_method} />
                 <div className={`grid gap-3 ${isInnerCity ? 'sm:grid-cols-2' : ''}`}>
-                  <label className={labelClass}>
-                    {isInnerCity ? 'Ngày giao *' : 'Ngày muốn nhận (không bắt buộc)'}
-                    <input type="date" min={schedule.minDate} value={schedule.date} onChange={(e) => setWantedDate(e.target.value)} className={fieldClass} />
-                  </label>
+                  <div>
+                    <label htmlFor="checkout-delivery_date" className={labelClass}>
+                      {isInnerCity ? 'Ngày giao *' : 'Ngày muốn nhận (không bắt buộc)'}
+                    </label>
+                    <input
+                      id="checkout-delivery_date"
+                      type="date"
+                      min={schedule.minDate}
+                      max={lastDay}
+                      value={schedule.date}
+                      aria-invalid={deliveryDateError ? 'true' : undefined}
+                      aria-describedby={deliveryDateError ? 'checkout-delivery_date-error' : undefined}
+                      onChange={(e) => {
+                        setWantedDate(e.target.value);
+                        clearFieldErrors('delivery_date');
+                      }}
+                      className={getFieldClass(Boolean(deliveryDateError))}
+                    />
+                    <FieldError id="checkout-delivery_date-error" message={deliveryDateError} />
+                  </div>
                   {isInnerCity && (
                     <label className={labelClass}>
                       Khung giờ *
@@ -383,7 +531,10 @@ export default function CartCheckoutPage() {
                 {isGift && (
                   <label className="flex items-start gap-2.5 min-h-[44px] text-xs text-slate-700 cursor-pointer">
                     <input type="checkbox" checked={hidePriceChoice} onChange={(e) => setHidePriceChoice(e.target.checked)} className="w-5 h-5 accent-brand-600 shrink-0" />
-                    <span className="pt-0.5">Không in giá tiền trên phiếu giao hàng</span>
+                    <span className="pt-0.5">
+                      Không in giá tiền trên phiếu giao hàng
+                      {!hidePriceChoice && <span className="block text-slate-500">Nên chọn để người nhận không biết giá món quà.</span>}
+                    </span>
                   </label>
                 )}
               </fieldset>
@@ -397,7 +548,7 @@ export default function CartCheckoutPage() {
                       type="button"
                       aria-pressed={paymentMethod === value}
                       disabled={value === 'COD' && hidePrice}
-                      onClick={() => setPaymentChoice(value)}
+                      onClick={() => (value === 'COD' && isGift && paymentMethod !== 'COD' ? setAskGiftCod(true) : setPaymentChoice(value))}
                       className={`min-h-[44px] px-2 rounded-xl border text-xs sm:text-sm font-semibold disabled:bg-slate-50 disabled:text-slate-400 disabled:cursor-not-allowed ${
                         paymentMethod === value ? 'border-brand-600 bg-rose-50 text-brand-700' : 'border-slate-200 text-slate-700'
                       }`}
@@ -406,9 +557,14 @@ export default function CartCheckoutPage() {
                     </button>
                   ))}
                 </div>
-                {hidePrice && (
+                {isGift && paymentMethod === 'VNPAY' && (
                   <p className="mt-2 text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl p-2.5">
-                    Bạn thanh toán trước qua VNPay, nên người nhận không phải trả tiền và không thấy giá món quà.
+                    Bạn thanh toán trước qua VNPay, nên người nhận không phải trả tiền{hidePrice ? ' và không thấy giá món quà' : ''}.
+                  </p>
+                )}
+                {isGift && paymentMethod === 'COD' && (
+                  <p className="mt-2 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+                    Người nhận sẽ trả <strong className="tabular-nums">{formatVND(total)}</strong> khi nhận quà.
                   </p>
                 )}
               </fieldset>
@@ -417,6 +573,24 @@ export default function CartCheckoutPage() {
                 {summary}
                 {!selectedLines.length && <p className="text-xs font-medium text-amber-800">Chọn ít nhất một món trong giỏ để đặt hàng.</p>}
                 {conflicts.length > 0 && <p className="text-xs font-medium text-red-700">Một số món đang chọn vượt quá số hàng còn lại. Xem dòng màu đỏ trong giỏ.</p>}
+                {activeFieldErrors.length > 1 && (
+                  <div role="alert" aria-live="assertive" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 space-y-1.5">
+                    <p className="font-semibold">Vui lòng kiểm tra lại {activeFieldErrors.length} thông tin sau:</p>
+                    <ul className="list-disc pl-4 space-y-1">
+                      {activeFieldErrors.map(({ key, message }) => (
+                        <li key={key}>
+                          <button
+                            type="button"
+                            onClick={() => focusField(key)}
+                            className="py-1 text-left underline hover:text-red-950 font-medium"
+                          >
+                            {message}
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {error && <p role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-medium text-red-700">{error}</p>}
                 <button
                   type="submit"
@@ -428,13 +602,68 @@ export default function CartCheckoutPage() {
                 </button>
                 <p className="text-xs text-slate-600 flex items-start gap-1.5">
                   <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                  Bạn có thể tự hủy trong 30 phút sau khi đặt, miễn là shop chưa xác nhận đơn.
+                  <span>
+                    {paymentMethod === 'VNPAY'
+                      ? 'Bạn có thể tự hủy trong 30 phút sau khi đặt, miễn là shop chưa đóng gói. Tiền được hoàn vào tài khoản ngân hàng bạn cung cấp khi hủy.'
+                      : 'Bạn có thể tự hủy trong 30 phút sau khi đặt, miễn là shop chưa xác nhận đơn.'}
+                  </span>
                 </p>
               </div>
             </form>
           )}
         </div>
       </div>
+
+      {askGiftCod && (
+        <Modal
+          title="Người nhận quà phải trả tiền?"
+          size="sm"
+          onClose={() => setAskGiftCod(false)}
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setPaymentChoice('COD');
+                  setAskGiftCod(false);
+                }}
+                className="min-h-[44px] px-4 rounded-xl border border-slate-300 font-semibold text-slate-700"
+              >
+                Vẫn thu tiền người nhận
+              </button>
+              <button type="button" onClick={() => setAskGiftCod(false)} className="min-h-[44px] px-4 rounded-xl bg-brand-600 text-white font-semibold">
+                Tôi trả trước
+              </button>
+            </>
+          }
+        >
+          Người nhận sẽ phải trả <strong className="tabular-nums">{formatVND(total)}</strong> khi nhận quà và sẽ biết giá. Bạn chắc chứ?
+        </Modal>
+      )}
+
+      {newTotal && (
+        <Modal
+          title="Giá đơn hàng vừa thay đổi"
+          size="sm"
+          onClose={() => setNewTotal(null)}
+          footer={
+            <>
+              <button type="button" onClick={() => setNewTotal(null)} className="min-h-[44px] px-4 rounded-xl border border-slate-300 font-semibold text-slate-700">
+                Xem lại giỏ hàng
+              </button>
+              <button type="button" onClick={() => submit(newTotal.after)} className="min-h-[44px] px-4 rounded-xl bg-brand-600 text-white font-semibold">
+                Đồng ý, đặt với {formatVND(newTotal.after)}
+              </button>
+            </>
+          }
+        >
+          <p>Giá, mã giảm giá hoặc phí giao vừa được cập nhật trong lúc bạn đặt hàng. Đơn chưa được tạo.</p>
+          <dl className="mt-3 space-y-1">
+            <div className="flex justify-between gap-2"><dt>Tổng tiền bạn đã thấy</dt><dd className="tabular-nums line-through text-slate-500">{formatVND(newTotal.before)}</dd></div>
+            <div className="flex justify-between gap-2 font-bold text-slate-900"><dt>Tổng tiền mới</dt><dd className="tabular-nums text-brand-700">{formatVND(newTotal.after)}</dd></div>
+          </dl>
+        </Modal>
+      )}
     </div>
   );
 }

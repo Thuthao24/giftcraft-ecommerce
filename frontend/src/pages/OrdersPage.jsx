@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, ArrowLeft, CheckCircle2, CreditCard, Loader2, RotateCcw, Search, Truck } from 'lucide-react';
 import api, { formatVND } from '../api/client';
+import { BankEditor, bankError, BankFields, EMPTY_BANK } from '../components/BankFields';
 import ReasonDialog from '../components/ReasonDialog';
 import DeliveryInfo from '../components/order/DeliveryInfo';
 import OrderContents from '../components/order/OrderContents';
@@ -23,7 +24,7 @@ const FILTERS = [
 ];
 const CANCEL_REASONS = ['Đặt nhầm sản phẩm', 'Muốn đổi địa chỉ hoặc ngày giao', 'Muốn đổi cách thanh toán', 'Không còn nhu cầu'];
 
-const messageOf = (err, fallback) => err.response?.data?.message || (err.response ? fallback : err.message) || fallback;
+const messageOf = (err, fallback) => err.response?.data?.message || (err.response || err.isAxiosError ? fallback : err.message) || fallback;
 
 function OrderCard({ order, active, onOpen }) {
   const status = getOrderStatusMeta(order.status);
@@ -42,7 +43,7 @@ function OrderCard({ order, active, onOpen }) {
       <div className="mt-1.5 flex justify-between items-end gap-2">
         <div className="text-xs text-slate-600">
           {formatDateTimeVN(order.created_at, { dateOnly: true })} · {order.payment_method} ·{' '}
-          <span className={payment.className}>{order.refund_status === 'PENDING_REFUND' ? 'Đang hoàn tiền' : payment.label}</span>
+          <span className={payment.className}>{order.refund_status === 'PENDING_REFUND' ? 'Đang hoàn tiền' : Number(order.partial_refund_amount) > 0 ? 'Đã hoàn một phần' : payment.label}</span>
         </div>
         <div className="font-bold text-brand-700 tabular-nums shrink-0">{formatVND(order.total_amount)}</div>
       </div>
@@ -50,12 +51,32 @@ function OrderCard({ order, active, onOpen }) {
   );
 }
 
-function RefundNotice({ order }) {
+function RefundNotice({ order, onChanged }) {
   if (order.refund_status === 'PENDING_REFUND') {
     return (
-      <div role="status" className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs flex gap-2">
-        <AlertCircle className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-        <span>GiftCraft đang hoàn tiền cho đơn này. Mã giao dịch sẽ hiện ở đây sau khi chuyển khoản xong.</span>
+      <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs space-y-3">
+        <p role="status" className="flex gap-2">
+          <AlertCircle className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
+          <span>GiftCraft đang hoàn tiền cho đơn này. Mã giao dịch sẽ hiện ở đây sau khi chuyển khoản xong.</span>
+        </p>
+        <BankEditor
+          saved={{ bank_name: order.refund_bank_name || '', bank_account: order.refund_bank_account || '', bank_holder: order.refund_bank_holder || '' }}
+          onSave={async (bank) => {
+            await api.put(`/orders/${order.id}/refund-bank`, bank);
+            await onChanged('Đã lưu tài khoản nhận tiền hoàn.');
+          }}
+        />
+      </div>
+    );
+  }
+  if (Number(order.partial_refund_amount) > 0) {
+    return (
+      <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex gap-2">
+        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" aria-hidden="true" />
+        <span>
+          Đã hoàn một phần: <strong>{formatVND(order.partial_refund_amount)}</strong>
+          {order.refund_reference && <>, mã giao dịch <strong className="select-all">{order.refund_reference}</strong></>}
+        </span>
       </div>
     );
   }
@@ -73,16 +94,38 @@ function RefundNotice({ order }) {
   return null;
 }
 
+// Links a 0đ replacement parcel with the order it makes up for
+function LinkedOrders({ order }) {
+  const links = [
+    order.original_order && { ...order.original_order, text: 'Đây là đơn gửi bù 0đ cho đơn' },
+    ...(order.replacement_orders || []).map((o) => ({ ...o, text: 'GiftCraft đã tạo đơn gửi bù' })),
+  ].filter(Boolean);
+  if (!links.length) return null;
+  return (
+    <ul className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-slate-800 space-y-1">
+      {links.map((o) => (
+        <li key={o.id}>
+          {o.text}{' '}
+          <Link to={`/orders?orderId=${o.id}`} className="font-bold text-brand-700 hover:underline">{o.order_code}</Link> ({getOrderStatusMeta(o.status).label.toLowerCase()})
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function OrderActions({ order, onChanged, onError }) {
   const reorder = useReorder();
   const [busy, setBusy] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [bank, setBank] = useState(EMPTY_BANK);
   const payMinutes = minutesLeft(order.created_at, PAYMENT_WINDOW_MINUTES);
   const cancelMinutes = minutesLeft(order.created_at, CANCEL_WINDOW_MINUTES);
   const awaitingPayment = order.status === 'PENDING_PAYMENT';
-  const canPay = awaitingPayment && order.payment_method === 'VNPAY' && payMinutes > 0;
-  const canCancel = awaitingPayment || (order.status === 'PENDING_CONFIRMATION' && cancelMinutes > 0);
-  const canReorder = ['PENDING_PAYMENT', 'PAYMENT_FAILED', 'CANCELLED', 'COMPLETED'].includes(order.status);
+  // The server decides both; the minutes only count down on screen
+  const canPay = order.can_pay && order.payment_method === 'VNPAY' && payMinutes > 0;
+  const canCancel = order.can_cancel && (awaitingPayment || cancelMinutes > 0);
+  const isPaid = order.payment_status === 'PAID' && Number(order.total_amount) > 0;
+  const canReorder = !order.original_order && ['PENDING_PAYMENT', 'PAYMENT_FAILED', 'CANCELLED', 'COMPLETED'].includes(order.status);
 
   const run = (name, action) => async () => {
     setBusy(name);
@@ -123,10 +166,12 @@ function OrderActions({ order, onChanged, onError }) {
       ? `Còn khoảng ${payMinutes} phút để thanh toán, sau đó đơn tự hủy.`
       : 'Đã hết 15 phút thanh toán. Đưa lại vào giỏ để đặt đơn mới.'
     : canCancel
-      ? `Bạn tự hủy được trong khoảng ${cancelMinutes} phút nữa, trước khi shop xác nhận.`
+      ? `Bạn tự hủy được trong khoảng ${cancelMinutes} phút nữa, miễn là shop chưa ${isPaid ? 'đóng gói' : 'xác nhận'}.`
       : ['PENDING_CONFIRMATION', 'CONFIRMED', 'PACKING'].includes(order.status)
-        ? `Đơn đang được chuẩn bị nên không tự hủy được. Cần thay đổi, gọi ${STORE_CONTACT.hotlineDisplay}.`
-        : '';
+        ? `Đã hết thời gian tự hủy. Cần đổi số điện thoại, địa chỉ hoặc ngày giao, gọi ${STORE_CONTACT.hotlineDisplay} trước khi shop đóng gói.`
+        : order.status === 'DELIVERY_FAILED' && order.refund_status !== 'PENDING_REFUND'
+          ? `Chưa giao được cho người nhận. Gọi ${STORE_CONTACT.hotlineDisplay} để hẹn ngày giao lại.`
+          : '';
 
   if (!buttons.length && !canCancel && !hint) return null;
   return (
@@ -147,16 +192,19 @@ function OrderActions({ order, onChanged, onError }) {
       {cancelling && (
         <ReasonDialog
           title={`Hủy đơn ${order.order_code}?`}
-          description={order.payment_status === 'PAID' ? 'Đơn đã thanh toán sẽ được chuyển sang chờ hoàn tiền.' : 'Đơn đã hủy không mở lại được, nhưng bạn có thể đưa các món vào giỏ lần nữa.'}
+          description={isPaid ? `GiftCraft sẽ hoàn ${formatVND(order.total_amount)} vào tài khoản bạn nhập bên dưới.` : 'Đơn đã hủy không mở lại được, nhưng bạn có thể đưa các món vào giỏ lần nữa.'}
           reasons={CANCEL_REASONS}
           confirmLabel="Hủy đơn"
+          check={() => (isPaid ? bankError(bank) : '')}
           onClose={() => setCancelling(false)}
           onConfirm={async (reason) => {
-            await api.post(`/orders/${order.id}/cancel`, { reason });
+            await api.post(`/orders/${order.id}/cancel`, { reason, ...(isPaid ? bank : {}) });
             setCancelling(false);
-            await onChanged('Đã hủy đơn hàng.');
+            await onChanged(isPaid ? 'Đã hủy đơn hàng. Tiền sẽ được hoàn vào tài khoản bạn vừa nhập.' : 'Đã hủy đơn hàng.');
           }}
-        />
+        >
+          {isPaid && <BankFields value={bank} onChange={setBank} legend="Tài khoản nhận tiền hoàn" />}
+        </ReasonDialog>
       )}
     </div>
   );
@@ -171,19 +219,20 @@ export default function OrdersPage() {
   const [query, setQuery] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [listError, setListError] = useState('');
   const requestRef = useRef(0);
 
-  const loadOrders = () =>
-    api
+  const loadOrders = () => {
+    setListError('');
+    return api
       .get('/orders/my')
       .then((r) => setOrders(r.data.data || []))
-      .catch((err) => {
-        setOrders((prev) => prev || []);
-        setError(messageOf(err, 'Chưa tải được danh sách đơn. Vui lòng tải lại trang.'));
-      });
+      .catch((err) => setListError(messageOf(err, 'Chưa tải được danh sách đơn. Kiểm tra mạng rồi thử lại nhé.')));
+  };
 
   const loadOrder = async (id) => {
     const seq = ++requestRef.current;
+    setError('');
     try {
       const res = await api.get(`/orders/${id}`);
       if (seq === requestRef.current) setOrder(res.data.data);
@@ -225,6 +274,24 @@ export default function OrdersPage() {
   return (
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
       <h1 className={`text-2xl font-bold text-slate-900 mb-4 ${orderId ? 'hidden lg:block' : ''}`}>Đơn hàng của tôi</h1>
+      {listError && (
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+          <span>{listError}</span>
+          <button type="button" onClick={loadOrders} className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-red-300 bg-white hover:bg-red-50">
+            Thử lại
+          </button>
+        </div>
+      )}
+      {error && (
+        <div role="alert" className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold flex flex-wrap items-center justify-between gap-2">
+          <span>{error}</span>
+          {orderId && !order && (
+            <button type="button" onClick={() => loadOrder(orderId)} className="min-h-[44px] sm:min-h-[36px] px-3 rounded-lg border border-red-300 bg-white hover:bg-red-50">
+              Thử lại
+            </button>
+          )}
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
         <div className={`min-w-0 lg:col-span-2 space-y-3 ${orderId ? 'hidden lg:block' : ''}`}>
           <label className="relative block">
@@ -253,9 +320,9 @@ export default function OrdersPage() {
               </button>
             ))}
           </div>
-          {!orders ? (
+          {!orders ? !listError && (
             <div role="status" className="py-10 text-center text-sm text-slate-600">Đang tải đơn hàng...</div>
-          ) : !orders.length ? (
+          ) : !orders.length ? !listError && !error && (
             <div className="p-6 rounded-2xl border border-slate-200 bg-white text-center text-sm text-slate-600">
               Bạn chưa có đơn hàng nào.
               <Link to="/combos" className="mt-3 mx-auto w-fit min-h-[44px] px-5 flex items-center rounded-xl bg-brand-600 text-white font-semibold">Chọn hộp quà</Link>
@@ -276,7 +343,6 @@ export default function OrdersPage() {
             </button>
           )}
           {message && <div role="status" className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold">{message}</div>}
-          {error && <div role="alert" className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-semibold">{error}</div>}
           {!order ? (
             !error && (
               <div className="p-8 rounded-2xl border border-slate-200 bg-white text-center text-sm text-slate-600">
@@ -292,11 +358,12 @@ export default function OrdersPage() {
                 </div>
                 <span className={`px-3 py-1 rounded-full border text-xs font-bold ${status.badge}`}>{status.label}</span>
               </div>
-              <RefundNotice order={order} />
+              <RefundNotice order={order} onChanged={refresh} />
+              <LinkedOrders order={order} />
               <OrderActions order={order} onChanged={refresh} onError={setError} />
               <DeliveryInfo order={order} />
               <OrderContents order={order} />
-              {order.status === 'COMPLETED' && <ReviewSection order={order} onChanged={refresh} />}
+              {order.status === 'COMPLETED' && !order.original_order && <ReviewSection order={order} onChanged={refresh} />}
               <ReturnSection order={order} onChanged={refresh} />
               <section>
                 <h3 className="font-bold text-sm text-slate-900 mb-2">Hành trình đơn hàng</h3>

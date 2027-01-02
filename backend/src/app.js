@@ -4,11 +4,11 @@ const crypto = require('crypto');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
-const rateLimit = require('express-rate-limit');
 const env = require('./config/env');
 const db = require('./config/db');
 const logger = require('./utils/logger');
 const { AppError, notFoundHandler, errorHandler } = require('./middlewares/error.middleware');
+const { applyRateLimits } = require('./middlewares/rateLimit.middleware');
 
 const authRoutes = require('./modules/auth/auth.routes');
 const catalogRoutes = require('./modules/catalog/catalog.routes');
@@ -18,10 +18,15 @@ const cartRoutes = require('./modules/cart/cart.routes');
 const voucherRoutes = require('./modules/voucher/voucher.routes');
 const shippingRoutes = require('./modules/shipping/shipping.routes');
 const orderRoutes = require('./modules/order/order.routes');
+const { expireUnpaidVnpayOrdersThrottled } = require('./modules/order/order.service');
+const paymentRoutes = require('./modules/order/payment.routes');
 const reviewRoutes = require('./modules/review/review.routes');
 const returnRoutes = require('./modules/returnRequest/return.routes');
 const crmRoutes = require('./modules/crm/crm.routes');
 const analyticsRoutes = require('./modules/analytics/analytics.routes');
+const settingsRoutes = require('./modules/settings/settings.routes');
+const uploadRoutes = require('./modules/upload/upload.routes');
+const auditRoutes = require('./modules/audit/audit.routes');
 
 const app = express();
 
@@ -31,6 +36,9 @@ app.set('trust proxy', env.trustProxy);
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
+    // FIX-74: these rules also cover the shop pages when this server delivers them (SERVE_FRONTEND=true):
+    // products may use photos hosted elsewhere, and photo pickers preview files through blob: links
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:', 'https:'] } },
   })
 );
 
@@ -83,71 +91,21 @@ if (fs.existsSync(imagesDir)) {
   app.use('/images', express.static(imagesDir, { maxAge: '1d' }));
 }
 
-if (env.nodeEnv !== 'test') {
-  const apiGlobalLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 300,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { success: false, message: 'Hệ thống đang nhận quá nhiều yêu cầu, vui lòng thử lại sau ít phút.' },
-  });
-  const strictAuthLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 20,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { success: false, message: 'Bạn thao tác đăng nhập/OTP quá nhiều lần, vui lòng thử lại sau 15 phút.' },
-  });
-  const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    max: 80,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { success: false, message: 'Quá nhiều yêu cầu xác thực, vui lòng thử lại sau.' },
-  });
-  const orderLimiter = rateLimit({
-    windowMs: 10 * 60 * 1000,
-    max: 10,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { success: false, message: 'Bạn đang thao tác đặt hàng quá nhanh, vui lòng thử lại sau ít phút.' },
-  });
-
-  app.use('/api', apiGlobalLimiter);
-  app.use('/api/auth/login', strictAuthLimiter);
-  app.use('/api/auth/register/request-otp', strictAuthLimiter);
-  app.use('/api/auth/register/resend-otp', strictAuthLimiter);
-  app.use('/api/auth/register/verify-otp', strictAuthLimiter);
-  app.use('/api/auth/forgot-password/request-otp', strictAuthLimiter);
-  app.use('/api/auth/forgot-password/reset', strictAuthLimiter);
-  app.use('/api/auth', authLimiter);
-  app.post('/api/orders', orderLimiter);
-  app.post(
-    '/api/products/:id/stock-alert',
-    rateLimit({
-      windowMs: 10 * 60 * 1000,
-      max: 10,
-      standardHeaders: true,
-      legacyHeaders: false,
-      message: { success: false, message: 'Bạn đăng ký nhận tin quá nhanh, vui lòng thử lại sau ít phút.' },
-    })
-  );
-}
+// The automated tests send far more requests than people do
+if (env.nodeEnv !== 'test') applyRateLimits(app);
 
 app.get('/api/health', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   try {
     const dbCheck = await db.pingDb();
     // FIX-03: Piggyback throttled VNPay expiry sweep on health pings (non-fatal so health never breaks)
-    if (typeof orderRoutes.expireUnpaidVnpayOrdersThrottled === 'function') {
-      try {
-        await orderRoutes.expireUnpaidVnpayOrdersThrottled(60000);
-      } catch (expErr) {
-        logger.warn('Non-fatal unpaid VNPay expiry sweep failed during /api/health', {
-          requestId: req.requestId,
-          error: expErr.message,
-        });
-      }
+    try {
+      await expireUnpaidVnpayOrdersThrottled(60000);
+    } catch (expErr) {
+      logger.warn('Non-fatal unpaid VNPay expiry sweep failed during /api/health', {
+        requestId: req.requestId,
+        error: expErr.message,
+      });
     }
     return res.json({
       success: true,
@@ -171,6 +129,8 @@ app.get('/api/health', async (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/settings', settingsRoutes);
+app.use('/api/uploads', uploadRoutes);
 app.use('/api', catalogRoutes);
 app.use('/api/giftbox', giftboxRoutes);
 app.use('/api/recommendations', recommendationRoutes);
@@ -178,11 +138,12 @@ app.use('/api/cart', cartRoutes);
 app.use('/api/vouchers', voucherRoutes);
 app.use('/api/shipping', shippingRoutes);
 app.use('/api/orders', orderRoutes);
-app.use('/api/payments', orderRoutes);
+app.use('/api/payments', paymentRoutes);
 app.use('/api/reviews', reviewRoutes);
 app.use('/api/returns', returnRoutes);
 app.use('/api/admin/crm', crmRoutes);
 app.use('/api/admin/analytics', analyticsRoutes);
+app.use('/api/admin/audit-logs', auditRoutes);
 
 const frontendDistDir = path.resolve(__dirname, '../../frontend/dist');
 if (env.serveFrontend && fs.existsSync(frontendDistDir)) {

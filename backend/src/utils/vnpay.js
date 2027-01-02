@@ -112,10 +112,9 @@ function createSignature(signData) {
     .digest('hex');
 }
 
-function buildPaymentUrl({ txnRef, amount, orderInfo, ipAddr = '127.0.0.1', frontendOrigin = '' }) {
+function buildPaymentUrl({ txnRef, amount, orderInfo, expiresAtMs, ipAddr = '127.0.0.1', frontendOrigin = '' }) {
   const cfg = getLiveVnpayConfig();
   const nowMs = Date.now();
-  const expireMs = nowMs + 15 * 60 * 1000;
   const cleanOrigin = resolveSafeFrontendOrigin(frontendOrigin);
   const returnUrl = isDemoSandboxMode() ? `${cleanOrigin}/payment-result` : cfg.returnUrl;
 
@@ -132,7 +131,7 @@ function buildPaymentUrl({ txnRef, amount, orderInfo, ipAddr = '127.0.0.1', fron
     vnp_ReturnUrl: returnUrl,
     vnp_IpAddr: normalizeClientIp(ipAddr),
     vnp_CreateDate: formatVnpDateGmt7(nowMs),
-    vnp_ExpireDate: formatVnpDateGmt7(expireMs),
+    vnp_ExpireDate: formatVnpDateGmt7(expiresAtMs || nowMs + 15 * 60 * 1000),
   };
 
   const signData = buildSignData(params);

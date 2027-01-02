@@ -12,9 +12,17 @@ const PLACEHOLDER_VALUES = new Set([
   '',
   'your_email@gmail.com',
   'your_16_char_app_password',
+  // Values shipped in backend/.env.example
+  'your_gmail@gmail.com',
+  'your_16char_google_app_password',
+  'your_brevo_api_key',
   'example@gmail.com',
   'changeme',
 ]);
+
+const SUPPORT_HOTLINE = '0334 442 817';
+const BREVO_TIMEOUT_MS = 10000;
+const GAS_TIMEOUT_MS = 15000;
 
 const RETRYABLE_NETWORK_CODES = new Set([
   'ETIMEDOUT',
@@ -40,19 +48,21 @@ function stripSurroundingQuotes(val) {
   return s;
 }
 
+function readEnvFile() {
+  try {
+    if (fs.existsSync(ENV_FILE_PATH)) return dotenv.parse(fs.readFileSync(ENV_FILE_PATH, 'utf8'));
+  } catch (_) {
+    // Unreadable file: use the process environment
+  }
+  return {};
+}
+
 function getLiveSmtpConfig() {
   if (env.nodeEnv === 'test') {
     return { ...env.smtp };
   }
 
-  let fileVars = {};
-  try {
-    if (fs.existsSync(ENV_FILE_PATH)) {
-      fileVars = dotenv.parse(fs.readFileSync(ENV_FILE_PATH, 'utf8'));
-    }
-  } catch (_) {
-    fileVars = {};
-  }
+  const fileVars = readEnvFile();
 
   const host = stripSurroundingQuotes(fileVars.SMTP_HOST || env.smtp.host || 'smtp.gmail.com');
   const port = Number(fileVars.SMTP_PORT || env.smtp.port || 465);
@@ -82,6 +92,71 @@ function isSmtpConfigured() {
   if (!user || !pass) return false;
   if (PLACEHOLDER_VALUES.has(user) || PLACEHOLDER_VALUES.has(pass.toLowerCase())) return false;
   return true;
+}
+
+function getLiveGasConfig() {
+  if (env.nodeEnv === 'test') return { ...env.gas };
+  const fileVars = readEnvFile();
+  return {
+    url: stripSurroundingQuotes(fileVars.GAS_MAIL_URL || env.gas.url),
+    secret: stripSurroundingQuotes(fileVars.GAS_MAIL_SECRET || env.gas.secret),
+    senderEmail: stripSurroundingQuotes(fileVars.GAS_SENDER_EMAIL || env.gas.senderEmail).toLowerCase(),
+    senderName: stripSurroundingQuotes(fileVars.GAS_SENDER_NAME || env.gas.senderName) || 'GiftCraft',
+  };
+}
+
+function isGasConfigured() {
+  const raw = String(getLiveGasConfig().url || '').trim();
+  if (!raw || PLACEHOLDER_VALUES.has(raw.toLowerCase())) return false;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' && Boolean(parsed.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
+function getLiveBrevoConfig() {
+  if (env.nodeEnv === 'test') return { ...env.brevo };
+  const fileVars = readEnvFile();
+  return {
+    ...env.brevo,
+    apiKey: stripSurroundingQuotes(fileVars.BREVO_API_KEY || env.brevo.apiKey),
+    senderEmail: stripSurroundingQuotes(fileVars.BREVO_SENDER_EMAIL || env.brevo.senderEmail).toLowerCase(),
+    senderName: stripSurroundingQuotes(fileVars.BREVO_SENDER_NAME || env.brevo.senderName) || 'GiftCraft',
+  };
+}
+
+function hasBrevoKey() {
+  return !PLACEHOLDER_VALUES.has(getLiveBrevoConfig().apiKey.toLowerCase());
+}
+
+// FIX-30: HTTPS mailers (Google Apps Script Web App, then Brevo) win over Gmail SMTP because PaaS hosts block SMTP ports
+function getMailMode() {
+  if (isGasConfigured()) return 'gas_webhook';
+  const { senderEmail } = getLiveBrevoConfig();
+  if (hasBrevoKey() && senderEmail.includes('@') && !PLACEHOLDER_VALUES.has(senderEmail)) return 'brevo_api';
+  return isSmtpConfigured() ? 'gmail_smtp' : null;
+}
+
+function isEmailConfigured() {
+  return getMailMode() !== null;
+}
+
+/** True when emails depend on ports that Render (free) or Railway (below Pro) closes, so they will most likely never leave. */
+function isSmtpLikelyBlocked() {
+  return Boolean(process.env.RENDER || env.onRailway) && getMailMode() === 'gmail_smtp';
+}
+
+function getAdminInbox(fallback = '') {
+  const mode = getMailMode();
+  const sender =
+    mode === 'gas_webhook'
+      ? getLiveGasConfig().senderEmail
+      : mode === 'brevo_api'
+        ? getLiveBrevoConfig().senderEmail
+        : getLiveSmtpConfig().user;
+  return String(process.env.ADMIN_ALERT_EMAIL || sender || fallback).trim().toLowerCase();
 }
 
 function createTransportFor(cfg) {
@@ -160,6 +235,144 @@ async function executeWithGmailFallback(cfg, fn) {
     const fallbackTransport = createTransportFor(fallbackCfg);
     const result = await fn(fallbackTransport, fallbackCfg);
     return { result, portUsed: 587, secureUsed: false };
+  }
+}
+
+function mapBrevoErrorToAppError(status, code, message) {
+  const detail = `${code} ${message}`.toLowerCase();
+  if (status === 401 && /\bip\b/.test(detail)) {
+    return new AppError(
+      502,
+      'Brevo đang chặn địa chỉ của máy chủ. Vào Brevo → Settings → Security → Authorized IPs, chọn "Deactivate blocking" ở dòng API keys.'
+    );
+  }
+  if (status === 401) return new AppError(502, 'Khóa Brevo không đúng hoặc đã bị xóa. Vui lòng kiểm tra lại BREVO_API_KEY.');
+  if (status === 402 || detail.includes('credit')) {
+    return new AppError(502, 'Brevo đã hết lượt gửi trong ngày. Vui lòng chờ sang ngày mai hoặc nâng gói.');
+  }
+  if (detail.includes('sender')) {
+    return new AppError(502, 'Địa chỉ gửi chưa được xác minh trong Brevo. Vui lòng kiểm tra lại BREVO_SENDER_EMAIL.');
+  }
+  if (status === 403) return new AppError(502, 'Tài khoản Brevo chưa được phép gửi thư giao dịch. Vui lòng hoàn tất kích hoạt trong Brevo.');
+  return new AppError(502, `Brevo từ chối yêu cầu (${status}${code ? `, ${code}` : ''}). Vui lòng thử lại sau ít phút.`);
+}
+
+async function callBrevo(path, body) {
+  const cfg = getLiveBrevoConfig();
+  let res;
+  let data;
+  try {
+    res = await fetch(`${cfg.apiUrl}${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { accept: 'application/json', 'content-type': 'application/json', 'api-key': cfg.apiKey },
+      body: body && JSON.stringify(body),
+      signal: AbortSignal.timeout(BREVO_TIMEOUT_MS),
+    });
+    data = await res.json().catch(() => ({}));
+  } catch (err) {
+    logger.error('Không kết nối được tới Brevo.', { error: err.cause?.message || err.message });
+    throw new AppError(502, 'Không kết nối được tới Brevo. Vui lòng kiểm tra mạng của máy chủ và thử lại.');
+  }
+  if (!res.ok) {
+    logger.error('Brevo từ chối yêu cầu.', { status: res.status, code: data.code || '', error: data.message || '' });
+    throw mapBrevoErrorToAppError(res.status, String(data.code || ''), String(data.message || ''));
+  }
+  return data;
+}
+
+async function callGasWebhook(payload) {
+  const cfg = getLiveGasConfig();
+  let res;
+  let text = '';
+  let data = {};
+  try {
+    res = await fetch(cfg.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ secret: cfg.secret, ...payload }),
+      redirect: 'follow',
+      signal: AbortSignal.timeout(GAS_TIMEOUT_MS),
+    });
+    text = await res.text();
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (_) {
+      data = {};
+    }
+  } catch (err) {
+    logger.error('Không kết nối được tới Google Apps Script webhook.', { error: err.cause?.message || err.message });
+    throw new AppError(502, 'Không kết nối được tới Google Apps Script để gửi thư. Vui lòng kiểm tra GAS_MAIL_URL và thử lại.');
+  }
+  if (!res.ok || !data || data.ok !== true) {
+    const detail = String(data?.error || data?.message || '').trim();
+    logger.error('Google Apps Script webhook trả về lỗi.', {
+      status: res.status,
+      error: detail || text.slice(0, 200),
+    });
+    throw new AppError(
+      502,
+      detail
+        ? `Google Apps Script từ chối yêu cầu gửi thư: ${detail}`
+        : `Google Apps Script không phản hồi hợp lệ (HTTP ${res.status}). Vui lòng kiểm tra GAS_MAIL_URL, GAS_MAIL_SECRET và quyền truy cập Web App.`
+    );
+  }
+  return data;
+}
+
+/** The one place every email leaves from. Throws an AppError written for the shop owner, not for customers. */
+async function deliverMail({ to, subject, text, html }) {
+  const mode = getMailMode();
+  if (mode === 'gas_webhook') {
+    const { senderName } = getLiveGasConfig();
+    const data = await callGasWebhook({ to, subject, text, html, name: senderName });
+    return { mode, messageId: String(data.messageId || `gas-${Date.now()}`) };
+  }
+  if (mode === 'brevo_api') {
+    const { senderEmail, senderName } = getLiveBrevoConfig();
+    const data = await callBrevo('/smtp/email', {
+      sender: { name: senderName, email: senderEmail },
+      // Brevo rewrites free addresses such as @gmail.com, so replies need the real one
+      replyTo: { name: senderName, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      textContent: text,
+      htmlContent: html,
+    });
+    return { mode, messageId: data.messageId || '' };
+  }
+  if (mode !== 'gmail_smtp') throw new AppError(503, MAIL_NOT_CONFIGURED);
+
+  const cfg = getLiveSmtpConfig();
+  try {
+    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
+      transport.sendMail({ from: activeCfg.from || `GiftCraft <${activeCfg.user}>`, to, subject, text, html })
+    );
+    return { mode, messageId: info.messageId, portUsed };
+  } catch (err) {
+    logger.error('Gmail từ chối hoặc không kết nối được.', {
+      code: err.code || '',
+      responseCode: err.responseCode || '',
+      error: err.message,
+    });
+    throw mapSmtpErrorToAppError(err);
+  }
+}
+
+const MAIL_NOT_CONFIGURED =
+  'Chưa cấu hình dịch vụ gửi thư. Điền GAS_MAIL_URL (Google Apps Script), BREVO_API_KEY + BREVO_SENDER_EMAIL, hoặc SMTP_USER + SMTP_PASS của Gmail.';
+
+// Customers cannot fix the mail settings, so they get a next step instead of the technical reason (which is logged)
+async function deliverOtpMail(mail) {
+  try {
+    const sent = await deliverMail(mail);
+    logger.info('Đã gửi email mã xác thực.', { to: mail.to, ...sent });
+    return { delivered: true, ...sent };
+  } catch (err) {
+    logger.error('Không gửi được mã xác thực cho khách.', { to: mail.to, error: err.message });
+    throw new AppError(
+      503,
+      `Hiện chưa gửi được mã xác nhận tới email của bạn. Vui lòng thử lại sau ít phút hoặc gọi ${SUPPORT_HOTLINE} để được hỗ trợ.`
+    );
   }
 }
 
@@ -242,15 +455,8 @@ async function sendRegistrationOtpEmail({ to, fullName, otpCode, expiresMinutes 
     return { delivered: false, mode: 'test_outbox', messageId: `test-${Date.now()}` };
   }
 
-  const cfg = getLiveSmtpConfig();
-  if (!isSmtpConfigured()) {
-    if (env.nodeEnv === 'production') {
-      throw new AppError(
-        503,
-        'Hệ thống chưa cấu hình Gmail SMTP để gửi mã xác thực. Vui lòng liên hệ quản trị viên.'
-      );
-    }
-
+  // In production a missing setup reaches deliverOtpMail, which tells the customer what to do
+  if (!isEmailConfigured() && env.nodeEnv !== 'production') {
     devOutboxByEmail.set(normalizedTo, {
       to: normalizedTo,
       fullName,
@@ -261,73 +467,58 @@ async function sendRegistrationOtpEmail({ to, fullName, otpCode, expiresMinutes 
 
     const boxLines = [
       '====================================================================',
-      '[GiftCraft Gmail OTP - CHE DO PHAT TRIEN (CHUA CAU HINH SMTP_USER/PASS)]',
+      '[GiftCraft Gmail OTP - CHE DO PHAT TRIEN (CHUA CAU HINH GUI THU)]',
       `  Email nhan : ${normalizedTo}`,
       `  Khach hang : ${fullName}`,
       `  MA XAC THUC: ${otpCode}  (Hieu luc ${expiresMinutes} phut)`,
-      '  De gui mail that toi Gmail, them SMTP_USER va SMTP_PASS (App Password)',
-      '  vao file backend/.env.',
+      '  De gui mail that, them BREVO_API_KEY va BREVO_SENDER_EMAIL vao backend/.env',
+      '  (hoac SMTP_USER va SMTP_PASS cua Gmail).',
       '====================================================================',
     ];
     console.log(`\n${boxLines.join('\n')}\n`);
-    logger.warn('Gmail SMTP chưa được cấu hình trong backend/.env — đang in mã OTP ra terminal Backend (development mode).', {
+    logger.warn('Chưa cấu hình dịch vụ gửi thư trong backend/.env — đang in mã OTP ra terminal Backend (development mode).', {
       email: normalizedTo,
       mode: 'dev_console',
     });
     return { delivered: false, mode: 'dev_console', messageId: `dev-${Date.now()}` };
   }
 
-  try {
-    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
-      transport.sendMail({
-        from: activeCfg.from || `GiftCraft <${activeCfg.user}>`,
-        to: normalizedTo,
-        subject: `[GiftCraft] Mã xác nhận đăng ký tài khoản: ${otpCode}`,
-        text: buildOtpEmailText({ fullName, otpCode, expiresMinutes }),
-        html: buildOtpEmailHtml({ fullName, otpCode, expiresMinutes }),
-      })
-    );
-    logger.info('Đã gửi email mã xác thực đăng ký qua Gmail SMTP.', {
-      to: normalizedTo,
-      messageId: info.messageId,
-      portUsed,
-    });
-    return { delivered: true, mode: 'gmail_smtp', messageId: info.messageId, portUsed };
-  } catch (err) {
-    logger.error('Lỗi gửi email xác thực qua Gmail SMTP.', {
-      to: normalizedTo,
-      code: err.code || '',
-      responseCode: err.responseCode || '',
-      error: err.message,
-    });
-    throw mapSmtpErrorToAppError(err);
-  }
+  return deliverOtpMail({
+    to: normalizedTo,
+    subject: `[GiftCraft] Mã xác nhận đăng ký tài khoản: ${otpCode}`,
+    text: buildOtpEmailText({ fullName, otpCode, expiresMinutes }),
+    html: buildOtpEmailHtml({ fullName, otpCode, expiresMinutes }),
+  });
 }
 
-async function verifySmtpConnection() {
+async function verifyEmailConnection() {
   if (env.nodeEnv === 'test') {
-    return {
-      configured: true,
-      mode: 'test_outbox',
-      host: 'test.local',
-      port_used: 0,
-    };
+    return { configured: true, mode: 'test_outbox', provider: 'test.local' };
   }
-  if (!isSmtpConfigured()) {
-    throw new AppError(
-      503,
-      'Chưa cấu hình SMTP_USER và SMTP_PASS (Gmail App Password 16 ký tự) trong file backend/.env.'
-    );
+  const mode = getMailMode();
+  if (mode === 'gas_webhook') {
+    await callGasWebhook({ ping: true });
+    return { configured: true, mode: 'gas_webhook', provider: 'Google Apps Script' };
   }
+  if (hasBrevoKey() && mode !== 'brevo_api') {
+    throw new AppError(503, 'Đã có BREVO_API_KEY nhưng còn thiếu BREVO_SENDER_EMAIL (địa chỉ gửi đã xác minh trong Brevo).');
+  }
+  if (!mode) throw new AppError(503, MAIL_NOT_CONFIGURED);
+
+  if (mode === 'brevo_api') {
+    const { senderEmail } = getLiveBrevoConfig();
+    const { senders = [] } = await callBrevo('/senders');
+    const sender = senders.find((x) => String(x.email || '').toLowerCase() === senderEmail);
+    if (!sender?.active) {
+      throw new AppError(502, `Địa chỉ gửi ${senderEmail} ${sender ? 'chưa được xác minh' : 'chưa có'} trong mục Senders của Brevo.`);
+    }
+    return { configured: true, mode, provider: 'Brevo' };
+  }
+
   const cfg = getLiveSmtpConfig();
   try {
     const { portUsed } = await executeWithGmailFallback(cfg, (transport) => transport.verify());
-    return {
-      configured: true,
-      mode: 'gmail_smtp',
-      host: cfg.host,
-      port_used: portUsed,
-    };
+    return { configured: true, mode, provider: 'Gmail', host: cfg.host, port_used: portUsed };
   } catch (err) {
     logger.error('Kiểm tra kết nối Gmail SMTP thất bại.', {
       code: err.code || '',
@@ -341,54 +532,21 @@ async function verifySmtpConnection() {
 async function sendTestDiagnosticEmail({ to }) {
   const normalizedTo = String(to || '').trim().toLowerCase();
   if (env.nodeEnv === 'test') {
-    const entry = {
+    testOutboxByEmail.set(normalizedTo, {
       to: normalizedTo,
       fullName: 'Admin Diagnostic',
       otpCode: 'TEST',
       sentAt: new Date().toISOString(),
-    };
-    testOutboxByEmail.set(normalizedTo, entry);
-    return {
-      delivered: true,
-      mode: 'test_outbox',
-      host: 'test.local',
-      port_used: 0,
-      messageId: `test-diag-${Date.now()}`,
-    };
-  }
-  if (!isSmtpConfigured()) {
-    throw new AppError(
-      503,
-      'Chưa cấu hình SMTP_USER và SMTP_PASS (Gmail App Password 16 ký tự) trong file backend/.env.'
-    );
-  }
-  const cfg = getLiveSmtpConfig();
-  try {
-    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
-      transport.sendMail({
-        from: activeCfg.from || `GiftCraft <${activeCfg.user}>`,
-        to: normalizedTo,
-        subject: '[GiftCraft] Kiểm tra kết nối gửi Gmail SMTP thành công',
-        text: 'Xin chào Quản trị viên,\n\nHệ thống GiftCraft đã kết nối và gửi email thành công qua Gmail SMTP.\nBạn có thể sử dụng tính năng gửi mã xác thực OTP đăng ký tài khoản ngay bây giờ.\n\nTrân trọng, GiftCraft.',
-        html: `<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;"><h2 style="color:#be123c;margin-top:0;">GiftCraft — Kết nối Gmail SMTP thành công</h2><p style="color:#334155;font-size:14px;line-height:1.6;">Hệ thống GiftCraft đã gửi thành công email kiểm tra qua máy chủ <strong>${escapeHtml(activeCfg.host)}:${portUsed}</strong>.</p><p style="color:#64748b;font-size:12px;">Thời gian: ${escapeHtml(new Date().toISOString())}</p></div>`,
-      })
-    );
-    return {
-      delivered: true,
-      mode: 'gmail_smtp',
-      host: cfg.host,
-      port_used: portUsed,
-      messageId: info.messageId,
-    };
-  } catch (err) {
-    logger.error('Gửi email kiểm tra Gmail SMTP thất bại.', {
-      to: normalizedTo,
-      code: err.code || '',
-      responseCode: err.responseCode || '',
-      error: err.message,
     });
-    throw mapSmtpErrorToAppError(err);
+    return { delivered: true, mode: 'test_outbox', messageId: `test-diag-${Date.now()}` };
   }
+  const sent = await deliverMail({
+    to: normalizedTo,
+    subject: '[GiftCraft] Thư kiểm tra: gửi thư đang hoạt động',
+    text: 'Xin chào Quản trị viên,\n\nGiftCraft đã gửi được thư này, nên khách cũng sẽ nhận được mã xác nhận và thư báo đơn.\n\nTrân trọng, GiftCraft.',
+    html: `<div style="font-family:Arial,sans-serif;max-width:500px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;"><h2 style="color:#be123c;margin-top:0;">GiftCraft: gửi thư đang hoạt động</h2><p style="color:#334155;font-size:14px;line-height:1.6;">GiftCraft đã gửi được thư này, nên khách cũng sẽ nhận được mã xác nhận và thư báo đơn.</p><p style="color:#64748b;font-size:12px;">Thời gian: ${escapeHtml(new Date().toISOString())}</p></div>`,
+  });
+  return { delivered: true, mode: sent.mode, port_used: sent.portUsed, messageId: sent.messageId };
 }
 
 function getLastTestEmail(email) {
@@ -406,10 +564,9 @@ function getLastDevEmail(email) {
 
 async function sendNewOrderAdminAlertEmail({ order, customerName }) {
   if (env.nodeEnv === 'test') return { skipped: true, reason: 'test_env' };
-  if (!isSmtpConfigured()) return { skipped: true, reason: 'smtp_not_configured' };
+  if (!isEmailConfigured()) return { skipped: true, reason: 'email_not_configured' };
 
-  const cfg = getLiveSmtpConfig();
-  const adminInbox = String(process.env.ADMIN_ALERT_EMAIL || cfg.user || '').trim().toLowerCase();
+  const adminInbox = getAdminInbox();
   if (!adminInbox) return { skipped: true, reason: 'no_admin_email' };
 
   const totalFormatted = `${Number(order.total_amount || 0).toLocaleString('vi-VN')}đ`;
@@ -440,21 +597,12 @@ async function sendNewOrderAdminAlertEmail({ order, customerName }) {
   </div>`;
 
   try {
-    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
-      transport.sendMail({
-        from: activeCfg.from || `GiftCraft <${activeCfg.user}>`,
-        to: adminInbox,
-        subject,
-        text,
-        html,
-      })
-    );
+    const sent = await deliverMail({ to: adminInbox, subject, text, html });
     logger.info('Đã gửi email thông báo đơn hàng mới tới Quản trị viên.', {
       orderCode: order.order_code,
-      messageId: info.messageId,
-      portUsed,
+      ...sent,
     });
-    return { delivered: true, messageId: info.messageId, portUsed };
+    return { delivered: true, ...sent };
   } catch (err) {
     logger.warn('Không thể gửi email thông báo đơn hàng mới (đơn hàng vẫn đã tạo thành công).', {
       orderCode: order.order_code,
@@ -544,15 +692,8 @@ async function sendPasswordResetOtpEmail({ to, fullName, otpCode, expiresMinutes
     return { delivered: false, mode: 'test_outbox', messageId: `test-reset-${Date.now()}` };
   }
 
-  const cfg = getLiveSmtpConfig();
-  if (!isSmtpConfigured()) {
-    if (env.nodeEnv === 'production') {
-      throw new AppError(
-        503,
-        'Hệ thống chưa cấu hình Gmail SMTP để gửi mã đặt lại mật khẩu. Vui lòng liên hệ quản trị viên.'
-      );
-    }
-
+  // In production a missing setup reaches deliverOtpMail, which tells the customer what to do
+  if (!isEmailConfigured() && env.nodeEnv !== 'production') {
     devOutboxByEmail.set(normalizedTo, {
       to: normalizedTo,
       purpose: 'RESET_PASSWORD',
@@ -564,50 +705,30 @@ async function sendPasswordResetOtpEmail({ to, fullName, otpCode, expiresMinutes
 
     const boxLines = [
       '====================================================================',
-      '[GiftCraft QUEN MAT KHAU OTP - CHE DO PHAT TRIEN (CHUA CAU HINH SMTP)]',
+      '[GiftCraft QUEN MAT KHAU OTP - CHE DO PHAT TRIEN (CHUA CAU HINH GUI THU)]',
       `  Email nhan : ${normalizedTo}`,
       `  Khach hang : ${fullName || 'Khach hang'}`,
       `  MA DAT LAI : ${otpCode}  (Hieu luc ${expiresMinutes} phut)`,
       '====================================================================',
     ];
     console.log(`\n${boxLines.join('\n')}\n`);
-    logger.warn('Gmail SMTP chưa được cấu hình — đang in mã OTP đặt lại mật khẩu ra terminal Backend (development mode).', {
+    logger.warn('Chưa cấu hình dịch vụ gửi thư — đang in mã OTP đặt lại mật khẩu ra terminal Backend (development mode).', {
       email: normalizedTo,
       mode: 'dev_console',
     });
     return { delivered: false, mode: 'dev_console', messageId: `dev-reset-${Date.now()}` };
   }
 
-  try {
-    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
-      transport.sendMail({
-        from: activeCfg.from || `GiftCraft <${activeCfg.user}>`,
-        to: normalizedTo,
-        subject: `[GiftCraft] Mã đặt lại mật khẩu tài khoản: ${otpCode}`,
-        text: buildPasswordResetOtpText({ fullName, otpCode, expiresMinutes }),
-        html: buildPasswordResetOtpHtml({ fullName, otpCode, expiresMinutes }),
-      })
-    );
-    logger.info('Đã gửi email mã OTP đặt lại mật khẩu qua Gmail SMTP.', {
-      to: normalizedTo,
-      messageId: info.messageId,
-      portUsed,
-    });
-    return { delivered: true, mode: 'gmail_smtp', messageId: info.messageId, portUsed };
-  } catch (err) {
-    logger.error('Lỗi gửi email mã đặt lại mật khẩu qua Gmail SMTP.', {
-      to: normalizedTo,
-      code: err.code || '',
-      responseCode: err.responseCode || '',
-      error: err.message,
-    });
-    throw mapSmtpErrorToAppError(err);
-  }
+  return deliverOtpMail({
+    to: normalizedTo,
+    subject: `[GiftCraft] Mã đặt lại mật khẩu tài khoản: ${otpCode}`,
+    text: buildPasswordResetOtpText({ fullName, otpCode, expiresMinutes }),
+    html: buildPasswordResetOtpHtml({ fullName, otpCode, expiresMinutes }),
+  });
 }
 
 async function sendAdminUrgentAlertEmail({ type = 'URGENT_ALERT', title, message, orderCode = '', amount = null }) {
-  const cfg = getLiveSmtpConfig();
-  const adminInbox = String(process.env.ADMIN_ALERT_EMAIL || cfg.user || 'admin@giftcraft.vn').trim().toLowerCase();
+  const adminInbox = getAdminInbox('admin@giftcraft.vn');
   const amountFormatted = amount !== null && amount !== undefined ? `${Number(amount || 0).toLocaleString('vi-VN')}đ` : '';
   const safeTitle = String(title || `Cảnh báo khẩn (${type})`).trim();
   const safeMessage = String(message || '').trim();
@@ -625,7 +746,7 @@ async function sendAdminUrgentAlertEmail({ type = 'URGENT_ALERT', title, message
     return { delivered: false, mode: 'test_outbox', messageId: `test-alert-${Date.now()}` };
   }
 
-  if (!isSmtpConfigured()) {
+  if (!isEmailConfigured()) {
     const boxLines = [
       '====================================================================',
       `[GiftCraft CANH BAO KHAN ADMIN - ${type}]`,
@@ -636,8 +757,8 @@ async function sendAdminUrgentAlertEmail({ type = 'URGENT_ALERT', title, message
       '====================================================================',
     ].filter(Boolean);
     console.log(`\n${boxLines.join('\n')}\n`);
-    logger.warn('Cảnh báo khẩn Admin (SMTP chưa cấu hình — in ra console dev).', { type, orderCode, title: safeTitle });
-    return { delivered: false, mode: 'dev_console', skipped: true, reason: 'smtp_not_configured' };
+    logger.warn('Cảnh báo khẩn Admin (chưa cấu hình gửi thư — in ra console dev).', { type, orderCode, title: safeTitle });
+    return { delivered: false, mode: 'dev_console', skipped: true, reason: 'email_not_configured' };
   }
 
   if (!adminInbox) return { delivered: false, skipped: true, reason: 'no_admin_email' };
@@ -671,29 +792,20 @@ async function sendAdminUrgentAlertEmail({ type = 'URGENT_ALERT', title, message
   </div>`;
 
   try {
-    const { result: info, portUsed } = await executeWithGmailFallback(cfg, (transport, activeCfg) =>
-      transport.sendMail({
-        from: activeCfg.from || `GiftCraft <${activeCfg.user}>`,
-        to: adminInbox,
-        subject,
-        text,
-        html,
-      })
-    );
+    const sent = await deliverMail({ to: adminInbox, subject, text, html });
     logger.info('Đã gửi email cảnh báo khẩn tới Quản trị viên.', {
       type,
       orderCode,
-      messageId: info.messageId,
-      portUsed,
+      ...sent,
     });
-    return { delivered: true, mode: 'gmail_smtp', messageId: info.messageId, portUsed };
+    return { delivered: true, ...sent };
   } catch (err) {
     logger.warn('Không thể gửi email cảnh báo khẩn tới Quản trị viên (không ảnh hưởng luồng chính).', {
       type,
       orderCode,
       error: err.message,
     });
-    return { delivered: false, mode: 'gmail_smtp', error: err.message };
+    return { delivered: false, error: err.message };
   }
 }
 
@@ -715,9 +827,9 @@ async function sendCustomerEmail({ to, kind, subject, heading, paragraphs = [], 
     testCustomerEmails.push({ to: normalizedTo, kind, subject, heading, paragraphs, rows });
     return { delivered: false, mode: 'test_outbox' };
   }
-  if (!isSmtpConfigured()) {
-    logger.info('Bỏ qua email cho khách (SMTP chưa cấu hình).', { kind, subject });
-    return { delivered: false, skipped: true, reason: 'smtp_not_configured' };
+  if (!isEmailConfigured()) {
+    logger.info('Bỏ qua email cho khách (chưa cấu hình gửi thư).', { kind, subject });
+    return { delivered: false, skipped: true, reason: 'email_not_configured' };
   }
 
   const url = actionPath ? `${env.frontendUrl}${actionPath}` : '';
@@ -736,11 +848,9 @@ async function sendCustomerEmail({ to, kind, subject, heading, paragraphs = [], 
   </div>`;
 
   try {
-    const { result: info, portUsed } = await executeWithGmailFallback(getLiveSmtpConfig(), (transport, activeCfg) =>
-      transport.sendMail({ from: activeCfg.from || `GiftCraft <${activeCfg.user}>`, to: normalizedTo, subject, text, html })
-    );
-    logger.info('Đã gửi email cho khách.', { kind, messageId: info.messageId, portUsed });
-    return { delivered: true, messageId: info.messageId };
+    const sent = await deliverMail({ to: normalizedTo, subject, text, html });
+    logger.info('Đã gửi email cho khách.', { kind, ...sent });
+    return { delivered: true, messageId: sent.messageId };
   } catch (err) {
     logger.warn('Không gửi được email cho khách (không ảnh hưởng đơn hàng).', { kind, error: err.message });
     return { delivered: false, error: err.message };
@@ -770,9 +880,9 @@ function sendOrderCreatedCustomerEmail({ to, customerName, order }) {
     subject: `[GiftCraft] Đặt hàng thành công ${order.order_code}`,
     heading: `Cảm ơn ${customerName || 'bạn'}, GiftCraft đã nhận đơn!`,
     paragraphs: [
-      order.status === 'CONFIRMED'
-        ? 'Thanh toán của bạn đã được ghi nhận và đơn đang được chuẩn bị.'
-        : 'Cửa hàng sẽ sớm xác nhận đơn. Bạn có thể tự hủy trong 30 phút đầu, trước khi đơn được xác nhận.',
+      order.payment_status === 'PAID'
+        ? 'Thanh toán của bạn đã được ghi nhận. Bạn có thể tự hủy trong 30 phút kể từ lúc đặt, trước khi cửa hàng bắt đầu đóng gói.'
+        : 'Cửa hàng sẽ sớm xác nhận đơn. Bạn có thể tự hủy trong 30 phút kể từ lúc đặt, trước khi cửa hàng xác nhận đơn.',
     ],
     rows: orderRows(order),
     ...ORDER_ACTION,
@@ -809,21 +919,78 @@ function sendOrderCompletedCustomerEmail({ to, order }) {
   });
 }
 
-function sendOrderRefundCancelCustomerEmail({ to, order, kind, reason = '' }) {
+const refundWaitingText = (order) =>
+  order.refund_bank_account
+    ? 'Đơn đã thanh toán trước nên đang chờ hoàn tiền vào tài khoản bạn đã nhập. Bạn sẽ nhận email khi tiền được chuyển.'
+    : 'Đơn đã thanh toán trước nên đang chờ hoàn tiền. Vui lòng mở đơn hàng và nhập tài khoản ngân hàng để GiftCraft chuyển lại tiền cho bạn.';
+
+function sendOrderRefundCancelCustomerEmail({ to, order, kind, reason = '', amount }) {
   const refunded = kind === 'REFUNDED';
   const waiting = !refunded && order.refund_status === 'PENDING_REFUND';
   return sendCustomerEmail({
     to,
     kind,
     subject: refunded ? `[GiftCraft] Đã hoàn tiền đơn ${order.order_code}` : `[GiftCraft] Đơn ${order.order_code} đã hủy`,
-    heading: refunded ? 'GiftCraft đã hoàn tiền cho bạn' : 'Đơn hàng đã được hủy',
-    paragraphs: waiting ? ['Đơn đã thanh toán trước nên đang chờ hoàn tiền. Bạn sẽ nhận email khi tiền được chuyển.'] : [],
+    heading: refunded ? (kind === 'REFUNDED' && order.refund_status === 'PARTIAL_REFUNDED' ? 'GiftCraft đã hoàn một phần tiền cho bạn' : 'GiftCraft đã hoàn tiền cho bạn') : 'Đơn hàng đã được hủy',
+    paragraphs: waiting ? [refundWaitingText(order)] : [],
     rows: [
       ['Mã đơn', order.order_code],
       ...(reason ? [['Lý do', reason]] : []),
-      ...(refunded ? [['Số tiền hoàn', moneyText(order.refund_amount_actual)]] : []),
+      ...(refunded ? [['Số tiền hoàn', moneyText(amount ?? (order.refund_status === 'PARTIAL_REFUNDED' ? order.partial_refund_amount : order.refund_amount_actual))]] : []),
       ...(refunded && order.refund_reference ? [['Mã giao dịch hoàn', order.refund_reference]] : []),
     ],
+    ...ORDER_ACTION,
+  });
+}
+
+// FIX-38, FIX-39, FIX-37: moments when the customer would otherwise have to call and ask
+function sendOrderUpdateCustomerEmail({ to, order, kind, reason = '', changes = [], replacementCode = '' }) {
+  const day = String(order.delivery_date || '').slice(0, 10).split('-').reverse().join('/');
+  const schedule = [day, order.delivery_time_slot].filter(Boolean).join(', ');
+  const content = {
+    DELIVERY_FAILED: {
+      subject: `Đơn ${order.order_code} chưa giao được`,
+      heading: 'GiftCraft chưa giao được đơn của bạn',
+      paragraphs: [
+        `Người giao hàng chưa gặp được người nhận. Vui lòng gọi ${SUPPORT_HOTLINE} để hẹn lại ngày giao.`,
+        ...(order.refund_status === 'PENDING_REFUND' ? [`Nếu không hẹn giao lại: ${refundWaitingText(order)}`] : []),
+      ],
+    },
+    REDELIVERY: {
+      subject: `Đơn ${order.order_code} sẽ được giao lại`,
+      heading: 'GiftCraft đã hẹn giao lại cho bạn',
+      paragraphs: [],
+      rows: schedule ? [['Lịch giao mới', schedule]] : [],
+    },
+    UPDATED: {
+      subject: `Đơn ${order.order_code} vừa được sửa thông tin`,
+      heading: 'Thông tin đơn hàng đã được cập nhật',
+      paragraphs: [...changes.map((c) => `Đã sửa ${c}.`), `Nếu bạn không yêu cầu thay đổi này, vui lòng gọi ngay ${SUPPORT_HOTLINE}.`],
+    },
+    RETURN_APPROVED: {
+      subject: `Yêu cầu đổi trả đơn ${order.order_code} đã được duyệt`,
+      heading: 'GiftCraft đã duyệt yêu cầu của bạn',
+      paragraphs: [reason || 'GiftCraft sẽ liên hệ bạn về bước tiếp theo.'],
+    },
+    RETURN_REJECTED: {
+      subject: `Kết quả yêu cầu đổi trả đơn ${order.order_code}`,
+      heading: 'GiftCraft chưa thể chấp nhận yêu cầu này',
+      paragraphs: [`Lý do: ${reason || 'không đủ điều kiện theo chính sách đổi trả'}.`, `Bạn cần trao đổi thêm, vui lòng gọi ${SUPPORT_HOTLINE}.`],
+    },
+    REPLACEMENT: {
+      subject: `GiftCraft đang gửi bù cho đơn ${order.order_code}`,
+      heading: 'Món thay thế của bạn đang được chuẩn bị',
+      paragraphs: ['Bạn không phải trả thêm tiền. Xem hành trình của đơn gửi bù trong mục Đơn hàng của tôi.'],
+      rows: [['Đơn gửi bù', replacementCode]],
+    },
+  }[kind];
+  return sendCustomerEmail({
+    to,
+    kind,
+    subject: `[GiftCraft] ${content.subject}`,
+    heading: content.heading,
+    paragraphs: content.paragraphs,
+    rows: [['Mã đơn', order.order_code], ...(content.rows || [])],
     ...ORDER_ACTION,
   });
 }
@@ -845,14 +1012,17 @@ module.exports = {
   sendOrderShippingCustomerEmail,
   sendOrderCompletedCustomerEmail,
   sendOrderRefundCancelCustomerEmail,
+  sendOrderUpdateCustomerEmail,
   sendBackInStockEmail,
   getTestCustomerEmails,
-  isSmtpConfigured,
+  getMailMode,
+  isEmailConfigured,
+  isSmtpLikelyBlocked,
   sendRegistrationOtpEmail,
   sendPasswordResetOtpEmail,
   sendNewOrderAdminAlertEmail,
   sendAdminUrgentAlertEmail,
-  verifySmtpConnection,
+  verifyEmailConnection,
   sendTestDiagnosticEmail,
   getLastTestEmail,
   clearTestEmails,

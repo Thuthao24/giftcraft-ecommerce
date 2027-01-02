@@ -3,6 +3,7 @@ const env = require('./config/env');
 const db = require('./config/db');
 const { runRuntimeMigrations } = require('./config/migrate');
 const logger = require('./utils/logger');
+const { isEmailConfigured, isSmtpLikelyBlocked } = require('./utils/mailer');
 const { seedDatabase } = require('../../database/seed');
 
 let httpServer = null;
@@ -27,7 +28,9 @@ async function gracefulShutdown(signal, exitCode = 0) {
 
   try {
     if (httpServer) {
-      await new Promise((resolve) => httpServer.close(resolve));
+      const closePromise = new Promise((resolve) => httpServer.close(resolve));
+      httpServer.closeIdleConnections?.();
+      await closePromise;
     }
     await db.closeDb();
     logger.info('Đã đóng HTTP server và kết nối cơ sở dữ liệu an toàn.');
@@ -88,6 +91,13 @@ async function startServer() {
       allowDemoVnpay: env.allowDemoVnpay,
     });
   });
+
+  // FIX-30: without working email nobody can register, so say it at startup instead of after the first complaint
+  if (isSmtpLikelyBlocked()) {
+    logger.warn('Máy chủ này (Render miễn phí hoặc Railway dưới gói Pro) chặn đường gửi thư của Gmail. Hãy điền GAS_MAIL_URL và GAS_MAIL_SECRET (hoặc Brevo), nếu không khách sẽ không nhận được mã đăng ký.');
+  } else if (env.nodeEnv === 'production' && !isEmailConfigured()) {
+    logger.warn('Chưa cấu hình gửi thư: khách không đăng ký và không đặt lại mật khẩu được. Hãy điền GAS_MAIL_URL và GAS_MAIL_SECRET (hoặc Brevo).');
+  }
 
   // Giữ kết nối vượt ngưỡng Reverse Proxy / Load Balancer (Nginx, Cloudflare, Render, Railway)
   httpServer.keepAliveTimeout = 65000;

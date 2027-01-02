@@ -4,10 +4,11 @@ import api, { formatVND } from '../../api/client';
 import { getItemTypeMeta } from '../../utils/labels';
 import { HOBBIES, OCCASIONS, RECIPIENTS } from '../../utils/giftOptions';
 import Modal from '../Modal';
+import PhotoPicker from '../PhotoPicker';
 import ProductImage from '../ProductImage';
 import ProductPicker from './ProductPicker';
 import TagChoice from './TagChoice';
-import { Button, Empty, Field, labelClass } from './ui';
+import { Button, Empty, Field, fieldClass, labelClass } from './ui';
 import { useAdminList } from './useAdminList';
 
 const DEFAULT_IMAGE = '/images/boxes/box-m-pink.svg';
@@ -17,10 +18,12 @@ function ComboDialog({ combo, products, onSaved, onClose }) {
   const [form, setForm] = useState({
     code: '', name: combo.name || '', description: combo.description || '', price: combo.price !== undefined ? Number(combo.price) : '',
     occasions: combo.occasions || '', recipients: combo.recipients || '', hobbies: combo.hobbies || '', image_url: combo.image_url || DEFAULT_IMAGE,
+    card_product_id: combo.card_product_id || '',
     items: (combo.items || []).map((i) => ({ product_id: Number(i.product_id), quantity: Number(i.quantity || 1) })),
   });
   const [belowCostOk, setBelowCostOk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -37,6 +40,7 @@ function ComboDialog({ combo, products, onSaved, onClose }) {
     const problem =
       (!form.items.length && 'Chọn ít nhất một món cho combo.') ||
       (!(price > 0) && 'Nhập giá bán combo.') ||
+      (uploading && 'Ảnh đang tải lên, đợi vài giây rồi lưu.') ||
       (belowCost && !belowCostOk && 'Giá bán thấp hơn giá vốn. Đánh dấu xác nhận nếu bạn cố ý bán lỗ.');
     if (problem) {
       setError(problem);
@@ -44,7 +48,7 @@ function ComboDialog({ combo, products, onSaved, onClose }) {
     }
     setBusy(true);
     setError('');
-    const { code, ...body } = { ...form, price };
+    const { code, ...body } = { ...form, price, card_product_id: form.card_product_id || null, image_url: form.image_url || DEFAULT_IMAGE };
     try {
       if (isNew) await api.post('/giftbox/admin/combos', { ...body, code: code.trim().toUpperCase() });
       else await api.patch(`/giftbox/admin/combos/${combo.id}`, body);
@@ -85,7 +89,13 @@ function ComboDialog({ combo, products, onSaved, onClose }) {
         <TagChoice label="Dịp tặng" options={OCCASIONS} value={form.occasions} onChange={(occasions) => set({ occasions })} />
         <TagChoice label="Người nhận" options={RECIPIENTS} value={form.recipients} onChange={(recipients) => set({ recipients })} />
         <TagChoice label="Phong cách" options={HOBBIES} value={form.hobbies} onChange={(hobbies) => set({ hobbies })} />
-        <Field label="Link ảnh combo" value={form.image_url} onChange={(e) => set({ image_url: e.target.value })} />
+        <Field label="Thiệp tặng kèm khi khách ghi lời chúc">
+          <select value={form.card_product_id} onChange={(e) => set({ card_product_id: e.target.value })} className={fieldClass}>
+            <option value="">Thiệp rẻ nhất còn hàng</option>
+            {products.filter((p) => p.item_type === 'card').map((p) => <option key={p.id} value={p.id}>{p.name} (còn {p.stock}, vốn {formatVND(p.cost_price)})</option>)}
+          </select>
+        </Field>
+        <PhotoPicker label="Ảnh combo" max={1} value={form.image_url ? [form.image_url] : []} onChange={([url]) => set({ image_url: url || '' })} onBusyChange={setUploading} />
         {belowCost && price > 0 && (
           <label className="flex items-start gap-2.5 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 cursor-pointer">
             <input type="checkbox" checked={belowCostOk} onChange={(e) => setBelowCostOk(e.target.checked)} className="w-5 h-5 accent-red-600 shrink-0" />

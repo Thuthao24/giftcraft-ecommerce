@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import api, { formatVND } from '../api/client';
 import STORE_CONTACT from '../config/storeContact';
+import { useShopSettings } from '../utils/settings';
 
 const POLICY_LIST = [
   { slug: 'dieu-khoan', shortTitle: '1. Điều khoản sử dụng', icon: FileText },
@@ -91,6 +92,7 @@ export default function PolicyPage() {
   const activeSlug = POLICY_LIST.some((p) => p.slug === slug) ? slug : 'dieu-khoan';
   const [shippingMethods, setShippingMethods] = useState([]);
   const [loadingShipping, setLoadingShipping] = useState(true);
+  const settings = useShopSettings();
 
   useEffect(() => {
     let active = true;
@@ -131,7 +133,7 @@ export default function PolicyPage() {
               <section className="space-y-2">
                 <h2 className="font-bold text-base text-slate-900">1.2. Trách nhiệm của khách hàng</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li>Cung cấp đầy đủ, chính xác thông tin người nhận (họ tên, số điện thoại và địa chỉ 3 cấp) để việc giao quà diễn ra đúng hẹn.</li>
+                  <li>Cung cấp đầy đủ, chính xác thông tin người nhận (họ tên, số điện thoại và địa chỉ đến phường, xã) để việc giao quà diễn ra đúng hẹn.</li>
                   <li>Chịu trách nhiệm về tính hợp pháp và lịch sự của nội dung lời chúc ghi trên thiệp (tối đa 100 ký tự).</li>
                   <li>Không sử dụng công cụ tự động gây quá tải, can thiệp mã nguồn, gian lận mã giảm giá hoặc làm sai lệch đánh giá sản phẩm.</li>
                 </ul>
@@ -141,8 +143,8 @@ export default function PolicyPage() {
                 <h2 className="font-bold text-base text-slate-900">1.3. Minh bạch giá bán & tồn kho</h2>
                 <p>
                   Mọi đơn giá sản phẩm, phí vỏ hộp, phí thiệp, phí gói quà, ưu đãi voucher và phí vận chuyển đều
-                  được kiểm tra và tính toán thống nhất tại hệ thống máy chủ GiftCraft tại thời điểm xác nhận đơn
-                  hàng. Tồn kho được đồng bộ theo từng thành phần thực tế nhằm tránh tình trạng nhận đơn thiếu hàng.
+                  được kiểm tra lại khi bạn bấm đặt hàng. Nếu giá vừa thay đổi, web sẽ hiện giá cũ và giá mới để bạn
+                  đồng ý trước khi tạo đơn. Mỗi món trong hộp đều được giữ hàng riêng nên shop không nhận quá số đang có.
                 </p>
               </section>
             </div>
@@ -166,9 +168,10 @@ export default function PolicyPage() {
               <section className="space-y-2">
                 <h2 className="font-bold text-base text-slate-900">2.2. Biện pháp bảo vệ dữ liệu</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li>Mật khẩu tài khoản được mã hóa một chiều bằng thuật toán bcrypt và không bao giờ lưu dưới dạng văn bản thuần.</li>
-                  <li>Đăng ký tài khoản và khôi phục mật khẩu đều yêu cầu xác thực mã OTP 6 chữ số qua Gmail.</li>
-                  <li>Khi khách hàng đổi hoặc đặt lại mật khẩu, toàn bộ phiên đăng nhập cũ tự động được thu hồi để đảm bảo an toàn tài khoản.</li>
+                  <li>Mật khẩu của bạn được lưu ở dạng đã che. Nhân viên GiftCraft cũng không đọc được.</li>
+                  <li>Khi đăng ký hoặc quên mật khẩu, bạn cần nhập mã 6 số gửi qua email để xác nhận đúng chủ tài khoản.</li>
+                  <li>Khi bạn đổi mật khẩu, mọi thiết bị đang đăng nhập sẽ bị đăng xuất.</li>
+                  <li>Tài khoản ngân hàng bạn nhập để nhận tiền hoàn chỉ quản lý cửa hàng xem được.</li>
                 </ul>
               </section>
 
@@ -200,10 +203,13 @@ export default function PolicyPage() {
                     viên giao hàng khi nhận hộp quà. Áp dụng cho các đơn hàng thông thường không bật tùy chọn Ẩn giá.
                   </li>
                   <li>
-                    <strong>Thanh toán trực tuyến qua cổng VNPay:</strong> Hỗ trợ thanh toán nhanh chóng, bảo mật qua
-                    ứng dụng ngân hàng (VNPAY-QR), thẻ ATM nội địa hoặc thẻ quốc tế.
+                    <strong>Thanh toán trước qua VNPay:</strong> Trả tiền trực tuyến ngay sau khi đặt hàng.
                   </li>
                 </ul>
+                <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs sm:text-sm">
+                  <strong>Lưu ý:</strong> Cổng VNPay trên web hiện là <strong>bản thử nghiệm</strong>, dùng thẻ thử do
+                  VNPay cấp và không trừ tiền thật. Vui lòng không nhập thông tin thẻ thật của bạn.
+                </div>
               </section>
 
               <section className="space-y-2">
@@ -219,16 +225,14 @@ export default function PolicyPage() {
                 <h2 className="font-bold text-base text-slate-900">3.3. Thời hạn giữ chỗ VNPay & Hoàn tiền trả trước</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
                   <li>
-                    Đơn hàng chờ thanh toán VNPay được giữ tồn kho và mã ưu đãi tối đa <strong>15 phút</strong> kể từ lúc
-                    tạo đơn. Sau 15 phút chưa hoàn tất giao dịch, hệ thống tự động hủy đơn và giải phóng tồn kho.
+                    Đơn chờ thanh toán VNPay được giữ hàng và mã ưu đãi <strong>15 phút</strong> kể từ lúc đặt. Nếu thanh
+                    toán bị lỗi hoặc bạn lỡ bấm hủy, trong thời gian này bạn vẫn thanh toán lại hoặc đổi sang trả tiền khi
+                    nhận hàng được. Quá 15 phút, đơn tự hủy.
                   </li>
                   <li>
                     Nếu đơn hàng đã thanh toán VNPay thành công nhưng sau đó hủy hợp lệ hoặc giao thất bại, đơn hàng được
-                    chuyển sang trạng thái <strong>Chờ hoàn tiền</strong> để bộ phận kế toán GiftCraft đối soát và hoàn
-                    tiền kèm mã giao dịch chuyển khoản xác nhận.
-                  </li>
-                  <li>
-                    Mọi giá trị đơn hàng, phí thiệp/gói quà, giảm giá voucher và phí vận chuyển đều được xác thực tập trung tại máy chủ.
+                    chuyển sang trạng thái <strong>Chờ hoàn tiền</strong>. Bạn nhập tài khoản ngân hàng nhận tiền khi hủy
+                    hoặc trong trang Đơn hàng của tôi. Khi chuyển xong, bạn nhận email kèm mã giao dịch.
                   </li>
                 </ul>
               </section>
@@ -323,6 +327,9 @@ export default function PolicyPage() {
                     <strong>Nội thành TP.HCM — Giao hỏa tốc (2–4 giờ):</strong> Hỗ trợ giao trong ngày theo 3 khung giờ
                     (08:00–12:00, 13:00–17:00, 17:00–21:00). Đơn cần đặt trước ít nhất <strong>2 giờ</strong> so với giờ
                     đóng khung để đội ngũ chuẩn bị hộp quà và viết thiệp.
+                    {settings.express_excluded_areas.length > 0 && (
+                      <> Chưa giao hỏa tốc tới: {settings.express_excluded_areas.join(', ')}.</>
+                    )}
                   </li>
                   <li>
                     <strong>Nội thành TP.HCM — Giao tiêu chuẩn (1–2 ngày):</strong> Nhận chọn ngày giao từ ngày kế tiếp trở đi.
@@ -330,6 +337,17 @@ export default function PolicyPage() {
                   <li>
                     <strong>Đơn ngoại tỉnh:</strong> Đóng thùng carton 5 lớp chống sốc và bàn giao các đơn vị vận chuyển uy tín
                     (GHN, GHTK, Viettel Post), giao trong giờ hành chính theo hành trình hãng vận chuyển.
+                  </li>
+                  <li>
+                    <strong>Đặt trước:</strong> Bạn có thể hẹn ngày giao trước tối đa <strong>{settings.delivery_max_days} ngày</strong>.
+                  </li>
+                  <li>
+                    <strong>Người nhận vắng nhà:</strong> Cửa hàng liên hệ để hẹn giao lại, tối đa <strong>2 lần</strong>. Nếu vẫn
+                    không giao được, hàng quay về kho và tiền trả trước được hoàn lại.
+                  </li>
+                  <li>
+                    <strong>Đổi thông tin giao:</strong> Trước khi hộp quà được đóng gói, bạn có thể gọi cửa hàng để sửa tên, số
+                    điện thoại, địa chỉ cùng khu vực, ngày giờ giao và lời chúc.
                   </li>
                 </ul>
               </section>
@@ -367,9 +385,18 @@ export default function PolicyPage() {
               <section className="space-y-2">
                 <h2 className="font-bold text-base text-slate-900">5.2. Quy trình xác minh & nhập kho hàng hoàn</h2>
                 <ul className="list-disc pl-5 space-y-1.5">
-                  <li>Khách hàng gửi yêu cầu trực tiếp tại trang <Link to="/orders" className="text-brand-600 font-semibold hover:underline">Đơn hàng của tôi</Link> (khuyến khích cung cấp ảnh chụp hoặc video quay liền mạch quá trình mở hộp).</li>
-                  <li>Đội ngũ CSKH xác minh và phản hồi phương án đổi mới / gửi bù / hoàn tiền trong vòng <strong>24 giờ làm việc</strong>.</li>
+                  <li>Khách hàng gửi yêu cầu trực tiếp tại trang <Link to="/orders" className="text-brand-600 font-semibold hover:underline">Đơn hàng của tôi</Link> , chọn món bị lỗi và gửi tối đa 3 ảnh chụp từ điện thoại.</li>
+                  <li>GiftCraft phản hồi cách xử lý trong vòng <strong>24 giờ làm việc</strong>, theo mong muốn bạn chọn khi gửi yêu cầu.</li>
                   <li>Tồn kho chỉ được kiểm đếm và nhập lại từng sản phẩm nguyên vẹn sau khi kho GiftCraft đã nhận lại kiện hàng hoàn thực tế.</li>
+                </ul>
+              </section>
+
+              <section className="space-y-2">
+                <h2 className="font-bold text-base text-slate-900">5.3. Ba cách xử lý</h2>
+                <ul className="list-disc pl-5 space-y-1.5">
+                  <li><strong>Gửi bù món lỗi:</strong> Cửa hàng gửi món thay thế bằng một đơn 0đ. Bạn theo dõi được đơn này trên web.</li>
+                  <li><strong>Đổi món khác:</strong> Bạn gửi lại món cũ, cửa hàng gửi món khác đã thống nhất. Bạn không trả thêm tiền.</li>
+                  <li><strong>Hoàn tiền:</strong> Hoàn cả đơn hoặc chỉ giá trị món lỗi, chuyển vào tài khoản ngân hàng bạn cung cấp.</li>
                 </ul>
               </section>
 
@@ -393,17 +420,20 @@ export default function PolicyPage() {
                     trong vòng <strong>30 phút</strong> kể từ lúc đặt hàng và <strong>trước khi cửa hàng bấm Xác nhận</strong>.
                   </li>
                   <li>
-                    <strong>Đơn Chờ thanh toán VNPay:</strong> Có thể tự hủy bất cứ lúc nào trước khi hoàn tất giao dịch thanh toán.
+                    <strong>Đơn chờ thanh toán VNPay:</strong> Nếu không thanh toán trong 15 phút, đơn tự hủy và bạn không mất gì.
+                  </li>
+                  <li>
+                    <strong>Đơn đã thanh toán VNPay:</strong> Tự hủy được trong vòng <strong>30 phút</strong> kể từ lúc đặt và
+                    trước khi cửa hàng đóng gói. Bạn nhập tài khoản ngân hàng để nhận lại tiền.
                   </li>
                 </ul>
               </section>
 
               <section className="space-y-2">
-                <h2 className="font-bold text-base text-slate-900">6.2. Sau khi cửa hàng đã xác nhận hoặc quá 30 phút</h2>
+                <h2 className="font-bold text-base text-slate-900">6.2. Khi không còn tự hủy được</h2>
                 <p>
                   Do hộp quà cá nhân hóa đòi hỏi thợ thủ công chọn hộp, phối từng món, thắt ruy băng và viết thiệp riêng
-                  theo tên người nhận, sau khi đơn chuyển sang trạng thái <em>Đã xác nhận / Đang gói quà</em> hoặc quá hạn
-                  30 phút, hệ thống không hỗ trợ tự hủy. Nếu cần thay đổi gấp, vui lòng gọi ngay Hotline{' '}
+                  theo tên người nhận, khi quá thời hạn ở trên bạn không tự hủy được nữa. Nếu cần thay đổi gấp, vui lòng gọi ngay Hotline{' '}
                   <a href={STORE_CONTACT.hotlineHref} className="text-brand-600 font-bold hover:underline">
                     {STORE_CONTACT.hotlineDisplay}
                   </a>{' '}
@@ -412,11 +442,10 @@ export default function PolicyPage() {
               </section>
 
               <section className="space-y-2">
-                <h2 className="font-bold text-base text-slate-900">6.3. Tự động giải phóng đơn VNPay quá hạn 15 phút</h2>
+                <h2 className="font-bold text-base text-slate-900">6.3. Đơn VNPay quá 15 phút chưa thanh toán</h2>
                 <p>
-                  Đơn hàng chọn thanh toán VNPay nhưng không hoàn tất trong vòng <strong>15 phút</strong> sẽ tự động
-                  chuyển sang trạng thái hủy, hoàn trả ngay tồn kho từng sản phẩm và khôi phục lượt sử dụng mã voucher
-                  cho khách hàng.
+                  Đơn chọn thanh toán VNPay nhưng chưa trả tiền trong vòng <strong>15 phút</strong> sẽ tự hủy. Mã giảm giá
+                  được trả lại để bạn dùng cho đơn sau.
                 </p>
               </section>
             </div>

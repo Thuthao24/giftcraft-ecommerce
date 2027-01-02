@@ -4,6 +4,7 @@ import { Printer, X, EyeOff, Package, Truck, Gift, AlertTriangle, CheckSquare } 
 import { formatVND } from '../api/client';
 import STORE_CONTACT from '../config/storeContact';
 import { formatHubLabel, formatDateTimeVN, getOrderStatusMeta } from '../utils/labels';
+import { comboTitle } from '../utils/restock';
 
 function formatDeliveryDate(dateStr) {
   if (!dateStr) return 'Chưa hẹn ngày';
@@ -362,7 +363,7 @@ export default function PrintOrderSlips({
                             <div className="flex items-center justify-between gap-2 border-b border-amber-200/80 pb-1.5">
                               <div className="font-bold text-slate-900">
                                 <span className="inline-block w-3.5 h-3.5 border border-slate-500 rounded-sm mr-2 align-middle" />
-                                {/^combo\b/i.test(String(c.combo_name || '').trim()) ? c.combo_name : `Combo ${c.combo_name}`}
+                                {comboTitle(c.combo_name)}
                               </div>
                               <span className="font-extrabold text-amber-800 shrink-0">SL: ×{comboQty}</span>
                             </div>
@@ -386,7 +387,24 @@ export default function PrintOrderSlips({
                                   </div>
                                 );
                               })}
+                              {(c.upgrades || []).map((u) => (
+                                <div key={`up-${u.id}`} className="flex items-center justify-between gap-2">
+                                  <span>
+                                    <span className="inline-block w-3 h-3 border border-slate-400 rounded-sm mr-1.5 align-middle" />
+                                    {u.sku && <strong className="font-mono text-slate-700 mr-1">[{u.sku}]</strong>}
+                                    {u.product_name} <strong className="text-amber-800">(nâng cấp thêm)</strong>
+                                  </span>
+                                  <span className="font-bold text-slate-900 shrink-0">×{u.quantity}</span>
+                                </div>
+                              ))}
                             </div>
+
+                            {c.card_name && (
+                              <div className="pl-5 pt-1.5 border-t border-amber-200/80 text-[11px]">
+                                <span className="inline-block w-3 h-3 border border-slate-400 rounded-sm mr-1.5 align-middle" />
+                                <strong>Thiệp:</strong> {c.card_name} (×{comboQty})
+                              </div>
+                            )}
 
                             {c.card_message && String(c.card_message).trim() && (
                               <div className="mt-2 p-2.5 rounded-lg border-2 border-dashed border-amber-500 bg-white">
@@ -445,11 +463,10 @@ export default function PrintOrderSlips({
                   quantity: Number(b.quantity || 1),
                   lineTotal: Number(b.total_box_price || 0) * Number(b.quantity || 1),
                 })),
-                ...combos.map((c) => ({
-                  label: /^combo\b/i.test(String(c.combo_name || '').trim()) ? c.combo_name : `Combo ${c.combo_name}`,
-                  quantity: Number(c.quantity || 1),
-                  lineTotal: Number(c.line_total || 0),
-                })),
+                ...combos.flatMap((c) => [
+                  { label: comboTitle(c.combo_name), quantity: Number(c.quantity || 1), lineTotal: Number(c.line_total || 0) },
+                  ...(c.upgrades || []).map((u) => ({ label: `${u.product_name} (kèm combo)`, quantity: Number(u.quantity || 1), lineTotal: Number(u.line_total || 0) })),
+                ]),
                 ...singles.map((it) => ({
                   label: it.product_name,
                   quantity: Number(it.quantity || 1),
@@ -500,7 +517,7 @@ export default function PrintOrderSlips({
                         <>
                           <div className="font-bold text-slate-900">{order.sender_name || 'Người gửi quà tặng'}</div>
                           {order.sender_phone && <div className="text-slate-700">SĐT: {order.sender_phone}</div>}
-                          <div className="text-[11px] text-slate-500">Gửi qua GiftCraft Studio · TP. Thủ Đức, TP.HCM</div>
+                          <div className="text-[11px] text-slate-500">Gửi qua GiftCraft Studio · {STORE_CONTACT.address}</div>
                         </>
                       ) : (
                         <>
@@ -560,13 +577,23 @@ export default function PrintOrderSlips({
                   </table>
 
                   {/* Payment / COD Box (Completely hides ALL numbers when hidePrice is ON) */}
-                  {hidePrice ? (
+                  {hidePrice && order.payment_status === 'PAID' ? (
                     <div className="p-3.5 rounded-xl border-2 border-dashed border-brand-400 bg-rose-50/40 text-center space-y-0.5">
                       <div className="font-extrabold text-sm text-brand-700">
-                        QUÀ TẶNG CÁ NHÂN HÓA — ĐÃ THANH TOÁN TRƯỚC
+                        QUÀ TẶNG CÁ NHÂN HÓA — ĐÃ THANH TOÁN TRƯỚC · KHÔNG THU TIỀN NGƯỜI NHẬN
                       </div>
                       <div className="text-[11px] text-slate-700">
-                        KHÔNG THU TIỀN NGƯỜI NHẬN · Hàng dễ móp méo, vui lòng nhẹ tay khi vận chuyển.
+                        Hàng dễ móp méo, vui lòng nhẹ tay khi vận chuyển.
+                      </div>
+                    </div>
+                  ) : hidePrice ? (
+                    <div className="p-3.5 rounded-xl border-2 border-red-600 bg-red-50 text-center space-y-0.5">
+                      <div className="font-extrabold text-sm text-red-700 flex items-center justify-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>CHƯA THANH TOÁN — KHÔNG XUẤT HÀNG</span>
+                      </div>
+                      <div className="text-[11px] text-red-800">
+                        Kiểm tra lại thanh toán của đơn này trước khi đóng gói và xuất giao.
                       </div>
                     </div>
                   ) : (
@@ -576,7 +603,7 @@ export default function PrintOrderSlips({
                           Tiền thu hộ người nhận (COD)
                         </div>
                         <div className="text-lg font-extrabold text-slate-900 mt-0.5 tabular-nums">
-                          {needsCodCollection ? formatVND(order.total_amount) : '0đ (Đã thanh toán)'}
+                          {needsCodCollection ? formatVND(order.total_amount) : order.payment_status === 'PAID' ? '0đ (Đã thanh toán)' : 'Chưa thanh toán, không giao'}
                         </div>
                       </div>
                       <div className="space-y-1 text-right text-xs tabular-nums">

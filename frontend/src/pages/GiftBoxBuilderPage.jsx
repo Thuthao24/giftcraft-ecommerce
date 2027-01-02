@@ -197,18 +197,37 @@ export default function GiftBoxBuilderPage() {
               firstInStockBox;
             setSelectedBox(matchedBox);
 
-            setSelectedItems(fitGifts(targetBox.items || [], gifts, matchedBox));
+            const keptItems = fitGifts(targetBox.items || [], gifts, matchedBox);
+            setSelectedItems(keptItems);
 
             const matchedCard = cards.find(
               (c) => Number(c.id) === Number(targetBox.card_product_id) && Number(c.stock) > 0
             );
             setSelectedCardId(matchedCard ? String(matchedCard.id) : '');
-            setCardMessage(matchedCard ? String(targetBox.card_message || '').slice(0, 100) : '');
+            setCardMessage(String(targetBox.card_message || '').slice(0, 100));
 
             const matchedWrap = wraps.find(
               (w) => Number(w.id) === Number(targetBox.wrap_product_id) && Number(w.stock) > 0
             );
             setSelectedWrapId(matchedWrap ? String(matchedWrap.id) : '');
+
+            // FIX-35: never drop anything from the customer's own box without saying so
+            const dropped = [
+              Number(matchedBox?.id) !== Number(targetBox.box_product_id) && targetBox.box_name,
+              ...(targetBox.items || []).filter((i) => !keptItems[i.product_id]).map((i) => i.name),
+              targetBox.card_product_id && !matchedCard && targetBox.card_name,
+              targetBox.wrap_product_id && !matchedWrap && targetBox.wrap_name,
+            ].filter(Boolean);
+            const reduced = (targetBox.items || []).filter((i) => keptItems[i.product_id] < i.quantity).map((i) => i.name);
+            setNotice(
+              [
+                dropped.length && `Đã hết hàng nên được bỏ ra: ${dropped.join(', ')}. Hãy chọn món khác thay thế.`,
+                reduced.length && `Giảm số lượng vì không đủ hàng: ${reduced.join(', ')}.`,
+                targetBox.card_message && !matchedCard && 'Lời chúc vẫn được giữ, bạn chỉ cần chọn mẫu thiệp khác.',
+              ]
+                .filter(Boolean)
+                .join(' ')
+            );
             setDraftHydrated(true);
             return;
           }
@@ -241,7 +260,8 @@ export default function GiftBoxBuilderPage() {
               boxes.find((b) => Number(b.id) === Number(comboBox?.product_id) && Number(b.stock) > 0) ||
               smallestBoxFor(wanted, boxes, gifts);
             const items = fitGifts(wanted, gifts, box);
-            const missing = Object.keys(items).length < wanted.length ? ' Vài món đã hết hàng hoặc không vừa hộp nên chưa được thêm.' : '';
+            const left = wanted.filter((i) => !items[i.product_id]).map((i) => i.name);
+            const missing = left.length ? ` Đã hết hàng hoặc không vừa hộp nên chưa được thêm: ${left.join(', ')}.` : '';
             startWith(box, items, `Đang tùy chỉnh từ "${combo.name}". Hộp tự thiết kế tính theo giá lẻ từng món.${missing}`);
             const card = cards.find((c) => combo.items.some((i) => i.product_id === c.id) && Number(c.stock) > 0);
             const wrap = wraps.find((w) => combo.items.some((i) => i.product_id === w.id) && Number(w.stock) > 0);

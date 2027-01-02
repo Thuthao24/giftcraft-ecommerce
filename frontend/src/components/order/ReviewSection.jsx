@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import api from '../../api/client';
 import { minutesSince } from '../../utils/delivery';
+import { photosOf } from '../../utils/media';
+import PhotoPicker, { PhotoRow } from '../PhotoPicker';
 import { StarInput, StarRating } from '../StarRating';
 
 const EDIT_WINDOW_MINUTES = 7 * 24 * 60;
@@ -21,9 +23,10 @@ function ReviewForm({ orderId, product, review, onDone, onCancel }) {
     rating: Number(review?.rating) || 5,
     packaging_rating: Number(review?.packaging_rating) || 5,
     comment: review?.comment || '',
-    image_url: review?.image_url || '',
+    image_urls: review ? photosOf(review.image_urls_json, review.image_url) : [],
   });
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -51,13 +54,10 @@ function ReviewForm({ orderId, product, review, onDone, onCancel }) {
         Cảm nhận của bạn
         <textarea rows={2} maxLength={1000} value={form.comment} onChange={(e) => set({ comment: e.target.value })} className={inputClass} />
       </label>
-      <label className="block">
-        Link ảnh (không bắt buộc)
-        <input type="url" maxLength={500} placeholder="https://..." value={form.image_url} onChange={(e) => set({ image_url: e.target.value })} className={inputClass} />
-      </label>
+      <PhotoPicker label="Ảnh thực tế (không bắt buộc, tối đa 3 ảnh)" value={form.image_urls} onChange={(image_urls) => set({ image_urls })} onBusyChange={setUploading} />
       {error && <p role="alert" className="text-red-600">{error}</p>}
       <div className="flex gap-2">
-        <button type="submit" disabled={busy} className="min-h-[44px] px-4 rounded-xl bg-brand-600 text-white disabled:opacity-50">
+        <button type="submit" disabled={busy || uploading} className="min-h-[44px] px-4 rounded-xl bg-brand-600 text-white disabled:opacity-50">
           {busy ? 'Đang gửi...' : review ? 'Lưu đánh giá' : 'Gửi đánh giá'}
         </button>
         <button type="button" onClick={onCancel} className="min-h-[44px] px-4 rounded-xl border border-slate-300 text-slate-700">Bỏ qua</button>
@@ -92,6 +92,7 @@ export default function ReviewSection({ order, onChanged }) {
               {review && openId !== p.id && (
                 <div className="mt-1 text-xs text-slate-600 space-y-1">
                   {review.comment && <p className="break-words">{review.comment}</p>}
+                  <PhotoRow photos={photosOf(review.image_urls_json, review.image_url)} alt="Ảnh bạn gửi" />
                   {review.admin_reply && <p className="p-2 rounded-lg bg-slate-50 break-words"><strong>GiftCraft trả lời:</strong> {review.admin_reply}</p>}
                   {canEdit && (
                     <button type="button" onClick={() => setOpenId(p.id)} className="min-h-[40px] font-semibold text-brand-700 hover:underline">

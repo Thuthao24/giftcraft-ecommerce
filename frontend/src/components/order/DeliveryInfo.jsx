@@ -16,6 +16,7 @@ export default function DeliveryInfo({ order }) {
     Number(order.is_gift_for_other) && ['Người gửi', `${order.sender_name}, ${order.sender_phone}`],
     order.delivery_note && ['Ghi chú', order.delivery_note],
     Number(order.hide_price) && ['Phiếu giao', 'Không in giá tiền'],
+    Number(order.redelivery_count) > 0 && ['Giao lại', `Lần ${order.redelivery_count}`],
     order.tracking_code && ['Mã vận đơn', `${order.carrier_name || ''} ${order.tracking_code}`.trim()],
   ].filter(Boolean);
   return (

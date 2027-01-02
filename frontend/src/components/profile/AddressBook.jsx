@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { MapPin, Plus } from 'lucide-react';
 import api from '../../api/client';
 import { cleanPhone, EMPTY_RECIPIENT, recipientError } from '../../utils/recipient';
+import { addressLine } from '../../utils/vnLocations';
 import AddressFields, { fieldClass, labelClass } from '../AddressFields';
 import Modal from '../Modal';
 
@@ -117,7 +118,7 @@ export default function AddressBook({ user }) {
                 {Number(a.is_default) ? <span className="ml-2 px-2 py-0.5 rounded-full bg-rose-50 text-brand-700 text-xs">Mặc định</span> : null}
               </div>
               <div className="text-slate-600 break-words">{a.recipient_name}, {a.recipient_phone}</div>
-              <div className="text-slate-600 break-words">{a.street}, {a.district}, {a.province}</div>
+              <div className="text-slate-600 break-words">{addressLine(a)}</div>
               <div className="mt-1 flex flex-wrap gap-3 text-xs text-brand-700">
                 {removing === a.id ? (
                   <>

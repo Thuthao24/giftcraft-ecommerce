@@ -3,7 +3,7 @@ import { formatVND } from '../../api/client';
 
 const names = (items) => (items || []).map((x) => `${x.product_name} ×${x.quantity}`).join(', ');
 
-function Line({ name, total, detail, message }) {
+function Line({ name, total, detail, message, extras = [] }) {
   return (
     <li className="py-2.5">
       <div className="flex justify-between gap-3 font-semibold text-slate-900">
@@ -11,6 +11,12 @@ function Line({ name, total, detail, message }) {
         <span className="shrink-0 tabular-nums">{formatVND(total)}</span>
       </div>
       {detail && <p className="text-xs text-slate-600 mt-0.5 break-words">{detail}</p>}
+      {extras.map((x) => (
+        <div key={x.id} className="flex justify-between gap-3 mt-0.5 text-xs text-slate-700">
+          <span className="min-w-0 break-words">+ {x.product_name} ×{x.quantity} (trong hộp này)</span>
+          <span className="shrink-0 tabular-nums">{formatVND(x.line_total)}</span>
+        </div>
+      ))}
       {message && <p className="text-xs italic text-brand-700 mt-0.5 break-words">Lời chúc: {message}</p>}
     </li>
   );
@@ -30,7 +36,14 @@ export default function OrderContents({ order }) {
           />
         ))}
         {(order.combos || []).map((c) => (
-          <Line key={`c-${c.id}`} name={`${c.combo_name} ×${c.quantity}`} total={c.line_total} detail={names(c.items)} message={c.card_message} />
+          <Line
+            key={`c-${c.id}`}
+            name={`${c.combo_name} ×${c.quantity}`}
+            total={c.line_total}
+            detail={[names(c.items), c.card_name && !(c.upgrades || []).some((u) => u.product_name === c.card_name) && `Thiệp: ${c.card_name}`].filter(Boolean).join(' · ')}
+            extras={c.upgrades}
+            message={c.card_message}
+          />
         ))}
         {(order.items || []).map((i) => (
           <Line key={`p-${i.id}`} name={`${i.product_name} ×${i.quantity}`} total={i.line_total} />

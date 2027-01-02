@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
 import Navbar from './components/Navbar';
@@ -35,9 +35,32 @@ function PageLoader() {
   );
 }
 
+function NotFoundPage() {
+  return (
+    <div className="min-h-[60vh] flex items-center justify-center px-4 py-12">
+      <div className="max-w-md w-full bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
+        <div className="text-5xl font-black text-brand-600 tracking-tight">404</div>
+        <h1 className="text-xl font-bold text-slate-900">Không tìm thấy trang này</h1>
+        <p className="text-sm text-slate-600">
+          Đường dẫn có thể đã thay đổi hoặc không còn tồn tại. Bạn có thể quay về trang chủ để tiếp tục chọn quà nhé.
+        </p>
+        <div className="pt-2">
+          <Link
+            to="/"
+            className="inline-flex items-center justify-center min-h-[44px] px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold transition-colors"
+          >
+            Về trang chủ
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AdminRoute({ children }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
+  if (loading) return <PageLoader />;
   if (!isShopAccount(user)) {
     return (
       <Navigate
@@ -54,8 +77,9 @@ function AdminRoute({ children }) {
 }
 
 function AuthRoute({ children, reason = 'Vui lòng đăng nhập để tiếp tục. Nếu chưa có tài khoản, hãy đăng ký ngay tại đây.' }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
+  if (loading) return <PageLoader />;
   if (!user) {
     return (
       <Navigate
@@ -72,8 +96,9 @@ function AuthRoute({ children, reason = 'Vui lòng đăng nhập để tiếp t�
 }
 
 function CustomerOnlyRoute({ children, adminRedirect = '/admin', requireLogin = false, browsable = false, reason }) {
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
+  if (loading) return <PageLoader />;
   // FIX-29: "Xem cửa hàng" lets the shop team browse the storefront in its own tab
   if (isShopAccount(user) && !(browsable && isStoreView())) {
     return <Navigate to={adminRedirect} replace />;
@@ -148,6 +173,7 @@ function AppShell() {
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/policy/:slug" element={<PolicyPage />} />
           <Route path="/admin" element={<AdminRoute><AdminDashboardPage /></AdminRoute>} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
         </Suspense>
       </main>

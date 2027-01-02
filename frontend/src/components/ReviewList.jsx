@@ -1,6 +1,7 @@
 import React from 'react';
 import { formatDateTimeVN } from '../utils/labels';
-import ProductImage from './ProductImage';
+import { photosOf } from '../utils/media';
+import { PhotoRow } from './PhotoPicker';
 import { StarRating } from './StarRating';
 
 export default function ReviewList({ reviews = [], emptyText }) {
@@ -19,9 +20,7 @@ export default function ReviewList({ reviews = [], emptyText }) {
             {Number(r.packaging_rating) > 0 ? ` · Gói quà ${r.packaging_rating}/5` : ''}
           </div>
           {r.comment && <p className="text-sm text-slate-600 mt-1.5 break-words">{r.comment}</p>}
-          {r.image_url && (
-            <ProductImage src={r.image_url} alt="Ảnh khách hàng gửi" className="mt-2 w-24 h-24 rounded-lg object-cover border border-slate-200" />
-          )}
+          <PhotoRow photos={photosOf(r.image_urls_json, r.image_url)} />
           {r.admin_reply && (
             <div className="mt-2 ml-3 p-2.5 rounded-lg bg-rose-50 text-xs text-slate-700 break-words">
               <strong>Phản hồi từ GiftCraft:</strong> {r.admin_reply}

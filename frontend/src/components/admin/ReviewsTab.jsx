@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
 import api from '../../api/client';
 import { formatDateTimeVN } from '../../utils/labels';
+import { photosOf } from '../../utils/media';
 import Modal from '../Modal';
+import { PhotoRow } from '../PhotoPicker';
 import { StarRating } from '../StarRating';
 import { Button, Empty, Field, Pager, fieldClass } from './ui';
 import { useAdminList } from './useAdminList';
@@ -25,7 +27,7 @@ function ReviewRow({ review: r, isAdmin, runAction, onOpenOrder, onRemove }) {
             {Number(r.edit_count) > 0 && ', khách đã sửa'}
           </div>
           <p className="mt-1 text-sm text-slate-900 break-words">{r.comment || 'Khách không để lại nhận xét.'}</p>
-          {r.image_url && <a href={r.image_url} target="_blank" rel="noreferrer" className="font-semibold text-brand-700 hover:underline">Xem ảnh khách gửi</a>}
+          <PhotoRow photos={photosOf(r.image_urls_json, r.image_url)} />
         </div>
         <div className="flex gap-2">
           <Button onClick={() => runAction(() => api.patch(`/reviews/admin/${r.id}`, { status: visible ? 'HIDDEN' : 'VISIBLE' }), visible ? 'Đã ẩn đánh giá.' : 'Đã hiện lại đánh giá.')}>{visible ? 'Ẩn' : 'Hiện'}</Button>

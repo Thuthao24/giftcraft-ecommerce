@@ -3,7 +3,7 @@ import api, { formatVND } from '../../api/client';
 import { HOBBIES, OCCASIONS, RECIPIENTS } from '../../utils/giftOptions';
 import { getItemTypeMeta } from '../../utils/labels';
 import Modal from '../Modal';
-import ProductImage from '../ProductImage';
+import PhotoPicker from '../PhotoPicker';
 import TagChoice from './TagChoice';
 import { Button, Field, fieldClass } from './ui';
 
@@ -11,16 +11,14 @@ const PACKAGING = ['box', 'card', 'wrap'];
 const MAX_GALLERY = 12;
 const defaultThreshold = (type) => (PACKAGING.includes(type) ? 15 : 5);
 
-// Extra photos are edited as one link per line
-function galleryToText(value) {
+function parseGallery(value) {
   try {
     const list = typeof value === 'string' ? JSON.parse(value) : value;
-    return Array.isArray(list) ? list.join('\n') : '';
+    return Array.isArray(list) ? list : [];
   } catch {
-    return '';
+    return [];
   }
 }
-const textToGallery = (text) => text.split('\n').map((line) => line.trim()).filter(Boolean);
 
 const NUMBER_FIELDS = ['category_id', 'cost_price', 'price', 'stock', 'low_stock_threshold', 'weight_g', 'capacity_units', 'max_capacity'];
 const TEXT_FIELDS = ['name', 'item_type', 'image_url', 'description', 'dimensions', 'material', 'color', 'box_suggestion', 'recipients', 'occasions', 'hobbies'];
@@ -33,7 +31,7 @@ export default function ProductDialog({ product, categories, onSaved, onClose })
       category_id: categories[0]?.id || '', cost_price: '', price: '', stock: 0,
       low_stock_threshold: defaultThreshold(type), weight_g: 0, capacity_units: 2, max_capacity: 0,
     };
-    const initial = { sku: product.sku || '', gallery: galleryToText(product.gallery_images_json) };
+    const initial = { sku: product.sku || '', gallery: parseGallery(product.gallery_images_json) };
     NUMBER_FIELDS.forEach((key) => {
       initial[key] = product[key] === undefined || product[key] === null ? defaults[key] : Number(product[key]);
     });
@@ -45,6 +43,8 @@ export default function ProductDialog({ product, categories, onSaved, onClose })
   });
   const [belowCostOk, setBelowCostOk] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const onUpload = (active) => setUploading((n) => n + (active ? 1 : -1));
   const [error, setError] = useState('');
   const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
   const bind = (key) => ({ value: form[key], onChange: (e) => set({ [key]: e.target.value }) });
@@ -58,7 +58,6 @@ export default function ProductDialog({ product, categories, onSaved, onClose })
 
   const loss = Number(form.cost_price || 0) - Number(form.price || 0);
   const belowCost = form.price !== '' && loss > 0;
-  const gallery = textToGallery(form.gallery);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -69,13 +68,13 @@ export default function ProductDialog({ product, categories, onSaved, onClose })
       (form.cost_price === '' && 'Nhập giá vốn.') ||
       (!(Number(form.price) > 0) && 'Nhập giá bán lớn hơn 0.') ||
       (NUMBER_FIELDS.some((key) => Number(form[key]) < 0) && 'Giá, tồn kho và quy cách không được âm.') ||
-      (gallery.length > MAX_GALLERY && `Tối đa ${MAX_GALLERY} ảnh phụ.`) ||
+      (uploading > 0 && 'Ảnh đang tải lên, đợi vài giây rồi lưu.') ||
       (belowCost && !belowCostOk && 'Giá bán thấp hơn giá vốn. Đánh dấu xác nhận nếu bạn cố ý bán lỗ.');
     if (problem) {
       setError(problem);
       return;
     }
-    const body = { gallery_images_json: gallery };
+    const body = { gallery_images_json: form.gallery };
     TEXT_FIELDS.forEach((key) => {
       body[key] = form[key].trim();
     });
@@ -144,15 +143,12 @@ export default function ProductDialog({ product, categories, onSaved, onClose })
 
         <section className="space-y-3">
           <h3 className="font-bold text-slate-900">Hình ảnh</h3>
-          <Field label="Ảnh chính (link hoặc /images/...)" placeholder="/images/products/SP081.jpg" {...bind('image_url')} />
-          <Field label={`Ảnh phụ, mỗi dòng một link (${gallery.length}/${MAX_GALLERY})`}>
-            <textarea rows={3} className={fieldClass} {...bind('gallery')} />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            {[form.image_url.trim(), ...gallery].filter(Boolean).map((src, index) => (
-              <ProductImage key={`${src}-${index}`} src={src} alt={index ? `Ảnh phụ ${index}` : 'Ảnh chính'} className="w-16 h-16 rounded-xl object-cover border border-slate-200" />
-            ))}
-          </div>
+          <PhotoPicker label="Ảnh chính" max={1} value={form.image_url ? [form.image_url] : []} onChange={([url]) => set({ image_url: url || '' })} onBusyChange={onUpload} />
+          <PhotoPicker label={`Ảnh phụ (${form.gallery.length}/${MAX_GALLERY})`} max={MAX_GALLERY} value={form.gallery} onChange={(gallery) => set({ gallery })} onBusyChange={onUpload} />
+          <details className="text-xs">
+            <summary className="min-h-[40px] inline-flex items-center font-semibold text-slate-600 cursor-pointer">Dùng link ảnh có sẵn</summary>
+            <Field label="Link ảnh chính" placeholder="/images/products/SP081.jpg" {...bind('image_url')} />
+          </details>
         </section>
 
         <section className="space-y-3">

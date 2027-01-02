@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Search,
   Store,
+  History,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
@@ -39,6 +40,7 @@ import {
   tabBadgeCounts,
 } from '../utils/adminNav';
 import { formatDateTimeVN } from '../utils/labels';
+import { freeshipSlogan, useShippingMethods } from '../utils/shipping';
 
 const ADMIN_TAB_ICONS = {
   dashboard: LayoutDashboard,
@@ -51,6 +53,7 @@ const ADMIN_TAB_ICONS = {
   rules: Sparkles,
   reviews: MessageSquare,
   returns: RotateCcw,
+  audit: History,
 };
 
 function TabBadge({ count, className = '' }) {
@@ -95,6 +98,8 @@ function SearchBox({ className = '', onDone, autoFocus = false }) {
 export default function Navbar() {
   const { user, logout } = useAuth();
   const { itemCount, hub, setHub } = useCart();
+  const slogan = freeshipSlogan(useShippingMethods(), hub);
+  const deliveryPromise = hub === 'Ho Chi Minh' ? 'Giao hỏa tốc 2–4h TP.HCM' : 'Giao chống sốc toàn quốc';
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
@@ -200,7 +205,11 @@ export default function Navbar() {
 
     pollingActiveRef.current = true;
     fetchAdminNotifications({ silentToast: true });
-    notifIntervalRef.current = setInterval(() => fetchAdminNotifications({ silentToast: false }), 15000);
+    // A hidden tab stops asking for new orders and catches up as soon as it is opened again
+    const pollIfVisible = () => {
+      if (!document.hidden) fetchAdminNotifications({ silentToast: false });
+    };
+    notifIntervalRef.current = setInterval(pollIfVisible, 15000);
     const onExternalRefresh = () => fetchAdminNotifications({ silentToast: true });
     const onAuthLogout = () => stopAdminPolling();
     const onStorageChange = (e) => {
@@ -211,12 +220,14 @@ export default function Navbar() {
     window.addEventListener('giftcraft:refresh-admin-notifications', onExternalRefresh);
     window.addEventListener('giftcraft:auth-logout', onAuthLogout);
     window.addEventListener('storage', onStorageChange);
+    document.addEventListener('visibilitychange', pollIfVisible);
 
     return () => {
       stopAdminPolling();
       window.removeEventListener('giftcraft:refresh-admin-notifications', onExternalRefresh);
       window.removeEventListener('giftcraft:auth-logout', onAuthLogout);
       window.removeEventListener('storage', onStorageChange);
+      document.removeEventListener('visibilitychange', pollIfVisible);
     };
   }, [isShopUser, storeView, user?.id]);
 
@@ -420,7 +431,7 @@ export default function Navbar() {
                         : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                     }`}
                   >
-                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <Icon className="hidden 2xl:block w-3.5 h-3.5 shrink-0" />
                     <span>{item.shortLabel}</span>
                     <TabBadge count={badges[item.key]} />
                   </Link>
@@ -555,10 +566,9 @@ export default function Navbar() {
         {/* Top Delivery Hub & Same-Day Banner (Customer Storefront) */}
         <div className="bg-brand-700 text-white text-[11px] sm:text-xs">
           <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2">
-            <div className="truncate font-semibold">
-              {hub === 'Ho Chi Minh'
-                ? 'Giao hỏa tốc 2–4h TP.HCM · Freeship tiêu chuẩn từ 500k'
-                : 'Giao chống sốc toàn quốc · Freeship tiêu chuẩn từ 500k'}
+            <div className="min-w-0 font-semibold">
+              {slogan || deliveryPromise}
+              {slogan && <span className="hidden sm:inline"> · {deliveryPromise}</span>}
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <MapPin className="w-3.5 h-3.5 text-rose-200 hidden sm:block" />

@@ -1,6 +1,7 @@
 const mysql = require('mysql2/promise');
 const env = require('./env');
 const logger = require('../utils/logger');
+const { SCHEMA_ADDITIONS } = require('./schemaAdditions');
 
 let mysqlPool = null;
 let sqliteDb = null;
@@ -357,7 +358,39 @@ function createSqliteSchema(db) {
       created_at TEXT DEFAULT (datetime('now')),
       UNIQUE(product_id, email)
     );
+    CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key TEXT PRIMARY KEY,
+      setting_value TEXT NOT NULL,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS uploads (
+      id TEXT PRIMARY KEY,
+      user_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+      mime_type TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      data BLOB NOT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_id INTEGER DEFAULT NULL REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT DEFAULT '',
+      actor_email TEXT DEFAULT '',
+      action TEXT NOT NULL,
+      entity_type TEXT NOT NULL,
+      entity_id TEXT DEFAULT NULL,
+      summary TEXT NOT NULL DEFAULT '',
+      before_json TEXT DEFAULT NULL,
+      after_json TEXT DEFAULT NULL,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
   `);
+  for (const [table, columns] of Object.entries(SCHEMA_ADDITIONS)) {
+    const existing = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+    for (const col of columns) {
+      if (!existing.has(col.name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col.name} ${col.ddl}`);
+    }
+  }
 }
 
 function normalizeSqlForSqlite(sql) {
@@ -381,6 +414,12 @@ function sqliteExecutor(db) {
       return [{ insertId: Number(res.lastInsertRowid || 0), affectedRows: Number(res.changes || 0) }];
     },
   };
+}
+
+// With the CA certificate at hand the server is always verified, whatever DB_SSL_REJECT_UNAUTHORIZED says
+function sslOptions() {
+  if (!env.db.ssl) return {};
+  return { ssl: env.db.sslCa ? { ca: env.db.sslCa, rejectUnauthorized: true } : { rejectUnauthorized: env.db.sslRejectUnauthorized } };
 }
 
 function initDb() {
@@ -409,7 +448,7 @@ function initDb() {
       decimalNumbers: true,
       timezone: 'Z',
       allowPublicKeyRetrieval: true,
-      ...(env.db.ssl ? { ssl: { rejectUnauthorized: env.db.sslRejectUnauthorized } } : {}),
+      ...sslOptions(),
     });
     // NOW()/CURRENT_TIMESTAMP must match `timezone: 'Z'` above; otherwise a server running in VN time
     // reports created_at 7h in the future and the 15-minute VNPay expiry never fires.
@@ -458,20 +497,36 @@ async function withTransaction(callback) {
     }
   }
 
-  const conn = await db.getConnection();
-  await conn.beginTransaction();
-  try {
-    const exec = {
-      query: (sql, params = []) => conn.query(sql, params),
-    };
-    const result = await callback(exec);
-    await conn.commit();
-    return result;
-  } catch (err) {
-    await conn.rollback();
-    throw err;
-  } finally {
-    conn.release();
+  return retryOnDeadlock(async () => {
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+      const exec = {
+        query: (sql, params = []) => conn.query(sql, params),
+      };
+      const result = await callback(exec);
+      await conn.commit();
+      return result;
+    } catch (err) {
+      // A dropped connection cannot roll back either; the first error is the useful one
+      await conn.rollback().catch(() => {});
+      throw err;
+    } finally {
+      conn.release();
+    }
+  });
+}
+
+// Two customers buying the same goods at the same moment can block each other. MySQL then undoes one of the two
+// completely, so running that one again is safe and the customer never sees an error.
+async function retryOnDeadlock(run, attempts = 3) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run();
+    } catch (err) {
+      if ((err?.code !== 'ER_LOCK_DEADLOCK' && err?.errno !== 1213) || attempt >= attempts) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 20 * attempt + Math.random() * 30));
+    }
   }
 }
 
@@ -493,6 +548,8 @@ async function closeDb() {
 }
 
 module.exports = {
+  sslOptions,
+  retryOnDeadlock,
   initDb,
   query,
   withTransaction,

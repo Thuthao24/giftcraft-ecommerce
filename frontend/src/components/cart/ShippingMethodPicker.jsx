@@ -2,27 +2,30 @@ import React from 'react';
 import { formatVND } from '../../api/client';
 import { shippingFeeFor } from '../../utils/shipping';
 
-export default function ShippingMethodPicker({ methods, value, onChange, netAmount }) {
+// `blocked` maps a method code to the reason it cannot be used for this address
+export default function ShippingMethodPicker({ methods, value, onChange, netAmount, blocked = {} }) {
   if (!methods.length) {
     return <p className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600">Đang tải phương thức giao hàng...</p>;
   }
   return (
     <div role="radiogroup" aria-label="Phương thức giao hàng" className="space-y-2">
       {methods.map((m) => {
+        const reason = blocked[m.code];
         const checked = Number(value) === Number(m.id);
         const fee = shippingFeeFor(m, netAmount);
         const threshold = Number(m.free_shipping_threshold || 0);
         return (
           <label
             key={m.id}
-            className={`min-h-[44px] p-3 rounded-xl border flex items-start gap-2.5 cursor-pointer ${
-              checked ? 'border-brand-600 bg-rose-50' : 'border-slate-200 bg-white hover:border-rose-300'
+            className={`min-h-[44px] p-3 rounded-xl border flex items-start gap-2.5 ${
+              reason ? 'border-slate-200 bg-slate-50 opacity-70 cursor-not-allowed' : checked ? 'border-brand-600 bg-rose-50 cursor-pointer' : 'border-slate-200 bg-white hover:border-rose-300 cursor-pointer'
             }`}
           >
             <input
               type="radio"
               name="shipping-method"
               checked={checked}
+              disabled={Boolean(reason)}
               onChange={() => onChange(m.id)}
               className="mt-0.5 w-4 h-4 accent-brand-600 shrink-0"
             />
@@ -35,8 +38,8 @@ export default function ShippingMethodPicker({ methods, value, onChange, netAmou
                 </span>
               </span>
               <span className="block text-xs text-slate-600 mt-0.5">
-                {m.estimated_days}
-                {Number(m.fee) > 0 && threshold > 0 && fee === Number(m.fee) ? ` · Freeship từ ${formatVND(threshold)}` : ''}
+                {reason || m.estimated_days}
+                {!reason && Number(m.fee) > 0 && threshold > 0 && fee === Number(m.fee) ? ` · Freeship từ ${formatVND(threshold)}` : ''}
               </span>
             </span>
           </label>

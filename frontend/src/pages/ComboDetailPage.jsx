@@ -14,7 +14,7 @@ import { stockStatus } from '../utils/stock';
 export default function ComboDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { addCombo, addProduct, hub, showToast } = useCart();
+  const { addCombo, hub } = useCart();
   const [combo, setCombo] = useState(null);
   const [upgrades, setUpgrades] = useState([]);
   const [chosen, setChosen] = useState([]);
@@ -74,17 +74,9 @@ export default function ComboDetailPage() {
 
   const submit = async ({ checkout }) => {
     setBusy(true);
-    const ok = await addCombo(combo, message, { quantity: qty, silent: true });
-    let added = 0;
-    if (ok) {
-      for (const u of chosenUpgrades) {
-        if (await addProduct(u, qty, { silent: true })) added += 1;
-      }
-    }
+    const uid = await addCombo(combo, message, { quantity: qty, silent: checkout, upgrades: chosenUpgrades });
     setBusy(false);
-    if (!ok) return;
-    if (checkout) navigate('/cart');
-    else if (added === chosenUpgrades.length) showToast(`Đã thêm "${combo.name}" vào giỏ hàng!`);
+    if (uid && checkout) navigate('/cart', { state: { buyNow: `c-${uid}` } });
   };
 
   return (
@@ -150,6 +142,7 @@ export default function ComboDetailPage() {
               {offered.length > 0 && (
                 <fieldset>
                   <legend className="text-sm font-semibold text-slate-900 mb-2">Nâng cấp hộp quà (không bắt buộc)</legend>
+                  {qty > 1 && <p className="mb-2 text-xs text-slate-600">Áp dụng cho cả {qty} hộp. Chỉ muốn nâng cấp một vài hộp, hãy thêm vào giỏ thành hai lần.</p>}
                   <div className="space-y-2">
                     {offered.map((u) => (
                       <label

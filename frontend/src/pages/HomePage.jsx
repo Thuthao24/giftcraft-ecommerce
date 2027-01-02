@@ -19,6 +19,8 @@ import ProductCard, { ProductCardSkeleton } from '../components/ProductCard';
 import ProductImage from '../components/ProductImage';
 import { StarRating } from '../components/StarRating';
 import VoucherStrip from '../components/VoucherStrip';
+import { useCart } from '../context/CartContext';
+import { freeshipSlogan, useShippingMethods } from '../utils/shipping';
 
 const OCCASION_PICKS = [
   { label: 'Sinh nhật', occasion: 'Sinh nhật', Icon: Cake },
@@ -50,6 +52,9 @@ export default function HomePage() {
   const [combos, setCombos] = useState([]);
   const [testimonials, setTestimonials] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  const { hub } = useCart();
+  const slogan = freeshipSlogan(useShippingMethods(), hub);
 
   useEffect(() => {
     const load = (url, apply) => api.get(url).then((r) => apply(r.data.data || [])).catch(() => {});
@@ -112,7 +117,7 @@ export default function HomePage() {
             {[
               { Icon: Gift, color: 'text-brand-600', title: 'Tự thiết kế hộp', text: 'Xem trước hộp quà bằng ảnh thật của từng món.', to: '/builder' },
               { Icon: Sparkles, color: 'text-amber-500', title: 'Gợi ý theo ngân sách', text: 'Chọn người nhận, dịp tặng và số tiền muốn chi.', to: '/recommend' },
-              { Icon: Truck, color: 'text-emerald-600', title: 'Giao quà ẩn giá', text: 'Freeship tiêu chuẩn từ 500k, đóng gói chống sốc.', to: '/policy/giao-hang' },
+              { Icon: Truck, color: 'text-emerald-600', title: 'Giao quà ẩn giá', text: `${slogan ? `${slogan}, đóng` : 'Đóng'} gói chống sốc.`, to: '/policy/giao-hang' },
               { Icon: ShieldCheck, color: 'text-indigo-600', title: 'Thanh toán VNPay & COD', text: 'Trả trước hoặc trả khi nhận hàng đều được.', to: '/policy/thanh-toan' },
             ].map(({ Icon, color, title, text, to }) => (
               <Link key={title} to={to} className="bg-white p-4 sm:p-5 rounded-2xl border border-rose-100 hover:border-brand-500 transition">

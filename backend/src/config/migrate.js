@@ -2,6 +2,9 @@ const crypto = require('crypto');
 const db = require('./db');
 const env = require('./env');
 const logger = require('../utils/logger');
+const { SCHEMA_ADDITIONS } = require('./schemaAdditions');
+const { buildComboName, LEGACY_COMBO_NAME } = require('../utils/comboNames');
+const { lockSampleAccounts } = require('../utils/demoAccounts');
 
 async function getTableColumns(tableName) {
   const [rows] = await db.query(
@@ -102,6 +105,54 @@ async function ensureNewTables() {
       INDEX idx_stock_alerts_pending (product_id, notified_at)
     ) ENGINE=InnoDB
   `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS app_settings (
+      setting_key VARCHAR(60) PRIMARY KEY,
+      setting_value TEXT NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS uploads (
+      id CHAR(32) PRIMARY KEY,
+      user_id INT DEFAULT NULL,
+      mime_type VARCHAR(40) NOT NULL,
+      byte_size INT NOT NULL,
+      data MEDIUMBLOB NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_uploads_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+      INDEX idx_uploads_user (user_id, created_at)
+    ) ENGINE=InnoDB
+  `);
+
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      actor_id INT DEFAULT NULL,
+      actor_name VARCHAR(120) DEFAULT '',
+      actor_email VARCHAR(160) DEFAULT '',
+      action VARCHAR(64) NOT NULL,
+      entity_type VARCHAR(40) NOT NULL,
+      entity_id VARCHAR(64) DEFAULT NULL,
+      summary VARCHAR(500) NOT NULL DEFAULT '',
+      before_json TEXT DEFAULT NULL,
+      after_json TEXT DEFAULT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL,
+      INDEX idx_audit_entity (entity_type, entity_id),
+      INDEX idx_audit_action (action, created_at),
+      INDEX idx_audit_created (created_at)
+    ) ENGINE=InnoDB
+  `);
+}
+
+// The Christmas code runs 1–26 December (Vietnam time) of the current or the coming season
+function christmasVoucherPeriod(now = new Date()) {
+  const thisYear = now.getUTCFullYear();
+  const year = now.getTime() > Date.UTC(thisYear, 11, 26, 16, 59, 59) ? thisYear + 1 : thisYear;
+  return { startAt: `${year}-11-30 17:00:00`, endAt: `${year}-12-26 16:59:59` };
 }
 
 async function runRuntimeMigrations({ silent = false } = {}) {
@@ -159,13 +210,9 @@ async function runRuntimeMigrations({ silent = false } = {}) {
   );
 
   // Set packaging default low-stock threshold = 15 where still default 5
-  const [pkgRes] = await db.query(
-    `UPDATE products
-     SET low_stock_threshold = 15
-     WHERE item_type IN ('box', 'card', 'wrap') AND low_stock_threshold = 5`
-  );
-  if (Number(pkgRes.affectedRows || 0) > 0) {
-    applied.push(`products.low_stock_threshold(packaging=${pkgRes.affectedRows})`);
+  // FIX-68: only right after the column is created, otherwise every restart undoes a level of 5 chosen by the shop
+  if (applied.includes('products.low_stock_threshold')) {
+    await db.query("UPDATE products SET low_stock_threshold = 15 WHERE item_type IN ('box', 'card', 'wrap')");
   }
 
   // 4. shipping_methods: max_freeship_discount
@@ -244,6 +291,60 @@ async function runRuntimeMigrations({ silent = false } = {}) {
     if (Number(res.affectedRows || 0) > 0) applied.push(`vouchers.${leaked}(renamed)`);
   }
 
+  // 10. FIX-33 → FIX-54: bank details for refunds, partial refunds, redelivery, replacements, combo cards, photos, wards
+  for (const [table, columns] of Object.entries(SCHEMA_ADDITIONS)) {
+    await addMissingColumns(table, columns, applied);
+  }
+  const returnCols = await getTableColumns('return_requests');
+  if (returnCols.has('status') && !returnCols.get('status').type.includes("'replaced'")) {
+    await db.query(
+      "ALTER TABLE return_requests MODIFY COLUMN status ENUM('PENDING', 'APPROVED', 'REJECTED', 'REFUNDED', 'REPLACED') NOT NULL DEFAULT 'PENDING'"
+    );
+    applied.push('return_requests.status(ENUM+REPLACED)');
+  }
+  // A full complaint or an address change does not fit in 255 characters, and MySQL rejects longer text
+  const historyCols = await getTableColumns('order_status_history');
+  if (historyCols.has('location_note') && historyCols.get('location_note').type === 'varchar(255)') {
+    await db.query("ALTER TABLE order_status_history MODIFY COLUMN location_note VARCHAR(800) DEFAULT ''");
+    applied.push('order_status_history.location_note(VARCHAR 800)');
+  }
+  // Street, ward, old district and province together can be longer than the old 350 characters
+  const orderCols = await getTableColumns('orders');
+  if (orderCols.has('shipping_address') && orderCols.get('shipping_address').type === 'varchar(350)') {
+    await db.query('ALTER TABLE orders MODIFY COLUMN shipping_address VARCHAR(600) NOT NULL');
+    applied.push('orders.shipping_address(VARCHAR 600)');
+  }
+
+  // 11. FIX-53: tidy the sample data that customers can see. Each step only touches rows still holding the sample text.
+  const [legacyCombos] = await db.query('SELECT id, name, recipients, occasions FROM combos ORDER BY id ASC');
+  const takenNames = new Set(legacyCombos.map((c) => c.name));
+  for (const combo of legacyCombos.filter((c) => LEGACY_COMBO_NAME.test(c.name))) {
+    const [parts] = await db.query(
+      "SELECT p.name FROM combo_items ci JOIN products p ON ci.product_id = p.id WHERE ci.combo_id = ? AND p.item_type = 'gift' ORDER BY ci.id ASC",
+      [combo.id]
+    );
+    const name = buildComboName({ ...combo, itemNames: parts.map((p) => p.name) }, takenNames);
+    await db.query('UPDATE combos SET name = ? WHERE id = ?', [name, combo.id]);
+    applied.push(`combos.${combo.id}(renamed)`);
+  }
+  const [testVouchers] = await db.query(
+    "UPDATE vouchers SET is_active = 0, is_manually_locked = 1 WHERE is_manually_locked = 0 AND (description LIKE 'Flash Voucher 1 suất duy nhất%' OR description LIKE 'Mã đã hết hạn (phục vụ kiểm thử%')"
+  );
+  if (Number(testVouchers.affectedRows || 0) > 0) applied.push('vouchers.test(locked)');
+  const { startAt, endAt } = christmasVoucherPeriod();
+  const [noel] = await db.query(
+    "UPDATE vouchers SET start_at = ?, end_at = ? WHERE code = 'NOEL25K' AND start_at = '2026-01-01 00:00:00' AND end_at = '2027-12-31 23:59:59'",
+    [startAt, endAt]
+  );
+  if (Number(noel.affectedRows || 0) > 0) applied.push('vouchers.NOEL25K(season)');
+  if (env.nodeEnv === 'production') {
+    const sampleAccounts = await lockSampleAccounts();
+    applied.push(...sampleAccounts.applied);
+    if (sampleAccounts.adminStillUsesSamplePassword) {
+      logger.warn('admin@giftcraft.vn vẫn dùng mật khẩu mẫu Admin@123. Hãy đặt ADMIN_INITIAL_PASSWORD (từ 8 ký tự) rồi khởi động lại.');
+    }
+  }
+
   if (!silent) {
     logger.info('Runtime MySQL migrations verified', {
       database: env.db.database,
@@ -255,4 +356,4 @@ async function runRuntimeMigrations({ silent = false } = {}) {
   return { skipped: false, applied };
 }
 
-module.exports = { runRuntimeMigrations };
+module.exports = { runRuntimeMigrations, christmasVoucherPeriod };

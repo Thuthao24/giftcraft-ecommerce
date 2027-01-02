@@ -9,7 +9,7 @@ export const ORDER_STATUS_META = {
   PAYMENT_FAILED: { label: 'Thanh toán lỗi', badge: 'bg-red-50 text-red-700 border-red-200' },
   CANCELLED: { label: 'Đã hủy', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
   RETURN_REQUESTED: { label: 'Yêu cầu đổi trả', badge: 'bg-orange-50 text-orange-700 border-orange-200' },
-  REFUNDING: { label: 'Đang hoàn tiền', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
+  REFUNDING: { label: 'Đang xử lý đổi trả', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
   REFUNDED: { label: 'Đã hoàn tiền', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
 };
 
@@ -23,7 +23,8 @@ export const PAYMENT_STATUS_META = {
 
 export const REFUND_STATUS_META = {
   NONE: { label: 'Không phát sinh', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
-  PENDING_REFUND: { label: 'Chờ hoàn tiền VNPay', badge: 'bg-red-50 text-red-700 border-red-300' },
+  PENDING_REFUND: { label: 'Chờ hoàn tiền', badge: 'bg-red-50 text-red-700 border-red-300' },
+  PARTIAL_REFUNDED: { label: 'Đã hoàn một phần', badge: 'bg-amber-50 text-amber-800 border-amber-200' },
   REFUNDED: { label: 'Đã hoàn tiền', badge: 'bg-teal-50 text-teal-700 border-teal-200' },
 };
 
@@ -46,9 +47,17 @@ export const VOUCHER_STATUS_META = {
 
 export const RETURN_STATUS_META = {
   PENDING: { label: 'Chờ tiếp nhận', badge: 'bg-amber-50 text-amber-700' },
-  APPROVED: { label: 'Đã duyệt hoàn hàng', badge: 'bg-blue-50 text-blue-700' },
+  APPROVED: { label: 'Đã duyệt', badge: 'bg-blue-50 text-blue-700' },
   REJECTED: { label: 'Từ chối', badge: 'bg-red-50 text-red-700' },
   REFUNDED: { label: 'Đã hoàn tiền', badge: 'bg-emerald-50 text-emerald-700' },
+  REPLACED: { label: 'Đã gửi bù', badge: 'bg-emerald-50 text-emerald-700' },
+};
+
+// How a return request is settled: what the customer asks for and what the shop decides
+export const RESOLUTION_LABEL = {
+  RESEND: 'Gửi bù món lỗi',
+  EXCHANGE: 'Đổi món khác',
+  REFUND: 'Hoàn tiền',
 };
 
 export const ZONE_LABEL = {

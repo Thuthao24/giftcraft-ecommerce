@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Sparkles } from 'lucide-react';
-import api from '../api/client';
+import api, { loadErrorMessage } from '../api/client';
 import ChipRow from '../components/ChipRow';
 import ComboCard from '../components/ComboCard';
 import ShopTabs from '../components/ShopTabs';
@@ -24,7 +24,7 @@ const hasTag = (csv, tag) => !tag || String(csv || '').toLowerCase().split(',').
 export default function CombosPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [combos, setCombos] = useState(null);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   const occasion = searchParams.get('occasion') || '';
   const recipient = searchParams.get('recipient') || '';
   const budget = searchParams.get('budget') || '';
@@ -39,7 +39,7 @@ export default function CombosPage() {
     });
 
   useEffect(() => {
-    api.get('/giftbox/combos').then((r) => setCombos(r.data.data || [])).catch(() => setFailed(true));
+    api.get('/giftbox/combos').then((r) => setCombos(r.data.data || [])).catch((err) => setFailed(loadErrorMessage(err, 'hộp quà')));
   }, []);
 
   const [minBudget, maxBudget] = budget.split('-').map(Number);
@@ -95,7 +95,7 @@ export default function CombosPage() {
 
       {failed ? (
         <p role="alert" className="py-14 text-center text-sm text-slate-600">
-          Chưa tải được hộp quà. Kiểm tra kết nối mạng rồi tải lại trang nhé.
+          {failed}
         </p>
       ) : combos === null ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">

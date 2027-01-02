@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ChevronLeft, ChevronRight, Heart, Search, SlidersHorizontal, X } from 'lucide-react';
-import api from '../api/client';
+import api, { loadErrorMessage } from '../api/client';
 import ProductCard, { ProductCardSkeleton } from '../components/ProductCard';
 import ShopTabs from '../components/ShopTabs';
 import { OCCASIONS, PRICE_RANGES, RECIPIENTS, findPriceRange } from '../utils/giftOptions';
@@ -40,7 +40,7 @@ export default function ProductsPage() {
   const [categories, setCategories] = useState([]);
   const [pagination, setPagination] = useState({ total: 0, page: 1, total_pages: 1 });
   const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState('');
   const [showFilters, setShowFilters] = useState(false);
 
   const update = (changes, options) => {
@@ -77,7 +77,7 @@ export default function ProductsPage() {
   useEffect(() => {
     let current = true;
     setLoading(true);
-    setFailed(false);
+    setFailed('');
     const range = findPriceRange(price);
     const params = { limit: 24, page, sort };
     if (showWishlist) params.ids = wishlistKey;
@@ -95,7 +95,7 @@ export default function ProductsPage() {
         setProducts(r.data.data || []);
         setPagination(r.data.pagination);
       })
-      .catch(() => current && setFailed(true))
+      .catch((err) => current && setFailed(loadErrorMessage(err, 'sản phẩm')))
       .finally(() => current && setLoading(false));
     return () => {
       current = false;
@@ -120,7 +120,7 @@ export default function ProductsPage() {
             {showWishlist ? 'Quà tặng yêu thích' : 'Quà tặng lẻ'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-0.5" aria-live="polite">
-            {loading ? 'Đang tìm quà...' : `${pagination.total} sản phẩm${q ? ` cho "${q}"` : ''}`}
+            {loading ? 'Đang tìm quà...' : failed ? 'Chưa tải được danh sách' : `${pagination.total} sản phẩm${q ? ` cho "${q}"` : ''}`}
           </p>
         </div>
         <div className="flex items-center gap-2 w-full md:w-auto">
@@ -210,7 +210,7 @@ export default function ProductsPage() {
         <div className="text-center py-14 px-4 bg-white rounded-2xl border border-slate-200 space-y-3">
           <p className="text-slate-600 text-sm">
             {failed
-              ? 'Chưa tải được sản phẩm. Kiểm tra kết nối mạng rồi tải lại trang nhé.'
+              ? failed
               : showWishlist && !wishlist.ids.length
                 ? 'Bạn chưa lưu món nào. Bấm hình trái tim trên sản phẩm để lưu lại.'
                 : 'Không có sản phẩm nào khớp với bộ lọc này.'}

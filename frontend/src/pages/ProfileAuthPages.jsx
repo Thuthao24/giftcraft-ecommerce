@@ -20,7 +20,7 @@ function extractErrorMessage(err, fallback = 'Thao tác thất bại. Vui lòng 
     return err.response.data.message;
   }
   if (!err?.response) {
-    return 'Không thể kết nối tới máy chủ Backend. Vui lòng kiểm tra Backend đang chạy và thử lại.';
+    return 'Chưa kết nối được tới cửa hàng. Kiểm tra mạng rồi thử lại nhé.';
   }
   return fallback;
 }
@@ -51,7 +51,7 @@ export function AuthPage() {
   const [registerStep, setRegisterStep] = useState('form'); // 'form' | 'otp'
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [pendingEmail, setPendingEmail] = useState('');
-  const [deliveryMode, setDeliveryMode] = useState('gmail_smtp');
+  const [deliveryMode, setDeliveryMode] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
   const [expiresLeft, setExpiresLeft] = useState(0);
   const [resendCooldown, setResendCooldown] = useState(0);
@@ -64,7 +64,7 @@ export function AuthPage() {
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [showForgotConfirmPassword, setShowForgotConfirmPassword] = useState(false);
-  const [forgotDeliveryMode, setForgotDeliveryMode] = useState('gmail_smtp');
+  const [forgotDeliveryMode, setForgotDeliveryMode] = useState('');
   const [forgotInfoMessage, setForgotInfoMessage] = useState('');
   const [forgotExpiresLeft, setForgotExpiresLeft] = useState(0);
   const [forgotResendCooldown, setForgotResendCooldown] = useState(0);
@@ -272,7 +272,7 @@ export function AuthPage() {
       });
       const data = res?.data || {};
       setPendingEmail(data.email || cleanEmail);
-      setDeliveryMode(data.delivery_mode || 'gmail_smtp');
+      setDeliveryMode(data.delivery_mode || '');
       setExpiresLeft(Number(data.expires_in_seconds || 600));
       setResendCooldown(Number(data.resend_cooldown_seconds || 60));
       setInfoMessage(res?.message || 'Đã gửi mã xác nhận 6 chữ số qua email.');
@@ -345,7 +345,7 @@ export function AuthPage() {
       const res = await api.post('/auth/forgot-password/request-otp', { email: cleanEmail });
       const data = res.data?.data || {};
       setForgotEmail(data.email || cleanEmail);
-      setForgotDeliveryMode(data.delivery_mode || 'gmail_smtp');
+      setForgotDeliveryMode(data.delivery_mode || '');
       setForgotExpiresLeft(Number(data.expires_in_seconds || 600));
       setForgotResendCooldown(Number(data.resend_cooldown_seconds || 60));
       setForgotInfoMessage(
@@ -632,9 +632,9 @@ export function AuthPage() {
             {forgotInfoMessage && (
               <div
                 className={`p-3 rounded-xl border text-xs leading-relaxed ${
-                  forgotDeliveryMode === 'gmail_smtp'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                  forgotDeliveryMode === 'dev_console'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 }`}
               >
                 {forgotInfoMessage}
@@ -940,9 +940,9 @@ export function AuthPage() {
             {infoMessage && (
               <div
                 className={`p-3 rounded-xl border text-xs leading-relaxed ${
-                  deliveryMode === 'gmail_smtp'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
+                  deliveryMode === 'dev_console'
+                    ? 'bg-amber-50 border-amber-200 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-800'
                 }`}
               >
                 {infoMessage}

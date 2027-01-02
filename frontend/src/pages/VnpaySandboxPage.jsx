@@ -13,6 +13,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import api, { formatVND } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useReorder } from '../hooks/useReorder';
 
 const SANDBOX_BANKS = [
@@ -24,6 +25,7 @@ const SANDBOX_BANKS = [
 export default function VnpaySandboxPage() {
   const location = useLocation();
   const navigate = useNavigate();
+  const { user, logout } = useAuth();
   const reorder = useReorder();
   const params = new URLSearchParams(location.search);
 
@@ -47,6 +49,15 @@ export default function VnpaySandboxPage() {
   const [submittingCode, setSubmittingCode] = useState('');
   const [reordering, setReordering] = useState(false);
   const [error, setError] = useState('');
+  const [authRequired, setAuthRequired] = useState(null);
+
+  const authPromptFor = (status) => ({
+    status,
+    message:
+      status === 403
+        ? 'Tài khoản hiện tại không phải chủ đơn hàng này. Vui lòng đăng nhập đúng tài khoản đã đặt đơn để tiếp tục thanh toán.'
+        : 'Vui lòng đăng nhập bằng tài khoản đã đặt đơn hàng này để tiếp tục thanh toán VNPay.',
+  });
 
   useEffect(() => {
     if (!txnRef) {
@@ -55,6 +66,8 @@ export default function VnpaySandboxPage() {
     }
     let cancelled = false;
     setSessionLoading(true);
+    setAuthRequired(null);
+    setError('');
     api
       .get(`/payments/vnpay/session/${encodeURIComponent(txnRef)}`)
       .then((res) => {
@@ -76,6 +89,11 @@ export default function VnpaySandboxPage() {
       })
       .catch((err) => {
         if (cancelled) return;
+        const status = err.response?.status;
+        if (status === 401 || status === 403) {
+          setAuthRequired(authPromptFor(status));
+          return;
+        }
         setError(err.response?.data?.message || 'Không thể tải trạng thái phiên thanh toán VNPay.');
         expiresAtMsRef.current = Date.now();
         setSecondsLeft(0);
@@ -88,7 +106,7 @@ export default function VnpaySandboxPage() {
     return () => {
       cancelled = true;
     };
-  }, [txnRef]);
+  }, [txnRef, user?.id]);
 
   useEffect(() => {
     if (sessionLoading || expiresAtMsRef.current === null) return undefined;
@@ -141,14 +159,29 @@ export default function VnpaySandboxPage() {
       }
       navigate(returnUrl, { replace: true });
     } catch (err) {
-      const msg = err.response?.data?.message || err.message || 'Không thể xử lý giao dịch VNPay.';
+      const status = err.response?.status;
+      if (status === 401 || status === 403) {
+        setAuthRequired(authPromptFor(status));
+        setSubmittingCode('');
+        return;
+      }
+      const msg = err.response?.data?.message || 'Không thể xử lý giao dịch VNPay. Kiểm tra mạng rồi thử lại nhé.';
       setError(msg);
-      if (err.response?.status === 400) {
+      if (status === 400) {
         setSecondsLeft(0);
         setSessionInfo((prev) => ({ ...(prev || {}), is_expired: true }));
       }
       setSubmittingCode('');
     }
+  };
+
+  const handleSwitchAccount = async () => {
+    const authState = {
+      from: location.pathname + location.search,
+      reason: authRequired?.message || 'Vui lòng đăng nhập bằng tài khoản chủ đơn hàng để thanh toán.',
+    };
+    if (user) await logout();
+    navigate('/auth', { state: authState });
   };
 
   const handleReorderExpired = async () => {
@@ -162,6 +195,37 @@ export default function VnpaySandboxPage() {
       setReordering(false);
     }
   };
+
+  if (authRequired) {
+    return (
+      <div className="max-w-lg mx-auto px-4 py-16 text-center">
+        <div className="bg-white rounded-2xl border border-slate-200 p-8 space-y-4">
+          <Lock className="w-12 h-12 text-brand-600 mx-auto" aria-hidden="true" />
+          <h1 className="text-xl font-bold text-slate-900">
+            {authRequired.status === 403
+              ? 'Không có quyền truy cập phiên thanh toán'
+              : 'Vui lòng đăng nhập để thanh toán'}
+          </h1>
+          <p className="text-sm text-slate-600">{authRequired.message}</p>
+          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleSwitchAccount}
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl bg-brand-600 text-white text-sm font-semibold hover:bg-brand-700 transition-colors"
+            >
+              {authRequired.status === 403 ? 'Đăng nhập bằng tài khoản khác' : 'Đăng nhập ngay'}
+            </button>
+            <Link
+              to="/orders"
+              className="inline-flex items-center justify-center min-h-[44px] px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-sm font-semibold hover:bg-slate-50 transition-colors"
+            >
+              Về đơn hàng của tôi
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (!txnRef || (!sessionLoading && amountVnd <= 0)) {
     return (
@@ -230,7 +294,7 @@ export default function VnpaySandboxPage() {
                   : 'Phiên thanh toán VNPay (15 phút) đã hết hạn'}
               </h2>
               <p className="text-xs sm:text-sm text-red-800">
-                Hệ thống đã tự động khóa thanh toán để bảo vệ tồn kho và hoàn lại sản phẩm/voucher. Bạn có thể quay lại Đơn hàng để kiểm tra hoặc đưa lại hộp quà vào giỏ hàng để đặt lại nhanh.
+                Bạn chưa bị trừ tiền ở lần thanh toán này. Mở Đơn hàng để xem đơn còn được giữ hay không, hoặc đưa lại các món vào giỏ để đặt đơn mới.
               </p>
             </div>
           </div>
@@ -239,7 +303,7 @@ export default function VnpaySandboxPage() {
               to="/orders"
               className="inline-flex items-center justify-center min-h-[44px] px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs sm:text-sm font-semibold transition-colors"
             >
-              Xem đơn hàng &amp; Mua lại
+              Xem đơn hàng
             </Link>
             {sessionInfo?.order_id && (
               <button
@@ -412,7 +476,7 @@ export default function VnpaySandboxPage() {
 
           <div className="pt-2 border-t border-slate-100 text-[11px] text-slate-500 flex items-center justify-center gap-1.5">
             <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Mọi phản hồi về /payment-result đều được xác thực chữ ký HMAC-SHA512 và đối chiếu số tiền ở máy chủ.</span>
+            <span>Cửa hàng đối chiếu mã giao dịch và số tiền trước khi ghi nhận đơn đã thanh toán.</span>
           </div>
         </div>
       </div>

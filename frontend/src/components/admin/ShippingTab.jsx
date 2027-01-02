@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Pencil, Plus } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Pencil, Plus, X } from 'lucide-react';
 import api, { formatVND } from '../../api/client';
 import { ZONE_LABEL } from '../../utils/labels';
+import { HCMC_WARD_GROUPS } from '../../utils/vnLocations';
 import Modal from '../Modal';
 import { Button, Empty, Field, fieldClass } from './ui';
 import { useAdminList } from './useAdminList';
@@ -66,6 +67,61 @@ function MethodDialog({ method, onSave, onClose }) {
   );
 }
 
+// Rules checkout follows for dates and same-day delivery; the server applies the same values to every order
+function DeliveryRules({ runAction, onError }) {
+  const [form, setForm] = useState(null);
+  const [pick, setPick] = useState('');
+  useEffect(() => {
+    api.get('/settings').then((r) => setForm(r.data.data)).catch(() => onError('Chưa tải được cài đặt giao hàng. Vui lòng mở lại trang.'));
+  }, []);
+  if (!form) return null;
+  const set = (patch) => setForm((prev) => ({ ...prev, ...patch }));
+  const areas = form.express_excluded_areas;
+  const save = (e) => {
+    e.preventDefault();
+    runAction(
+      () => api.put('/settings', { ...form, delivery_max_days: Number(form.delivery_max_days), confirm_alert_hours: Number(form.confirm_alert_hours) }),
+      'Đã lưu quy định giao hàng.'
+    );
+  };
+  return (
+    <form onSubmit={save} className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+      <h2 className="font-bold text-slate-900">Quy định giao hàng</h2>
+      <div className="grid sm:grid-cols-2 gap-3">
+        <Field label="Khách được hẹn giao trước tối đa (ngày)" required type="number" min={1} max={365} value={form.delivery_max_days} onChange={(e) => set({ delivery_max_days: e.target.value })} />
+        <Field label="Cảnh báo khi đơn chờ xác nhận quá (giờ)" required type="number" min={1} max={72} value={form.confirm_alert_hours} onChange={(e) => set({ confirm_alert_hours: e.target.value })} />
+      </div>
+      <div className="text-xs text-slate-600">
+        <div className="font-semibold">Nơi không nhận giao hỏa tốc ({areas.length})</div>
+        <ul className="mt-2 flex flex-wrap gap-2">
+          {areas.map((name) => (
+            <li key={name} className="inline-flex items-center rounded-full border border-slate-300 pl-3 text-slate-900">
+              {name}
+              <button type="button" aria-label={`Cho giao hỏa tốc tới ${name}`} onClick={() => set({ express_excluded_areas: areas.filter((a) => a !== name) })} className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center">
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-2 flex flex-wrap items-end gap-2">
+          <Field label="Thêm phường, xã" className="flex-1 basis-56">
+            <select value={pick} onChange={(e) => setPick(e.target.value)} className={fieldClass}>
+              <option value="">Chọn phường, xã</option>
+              {HCMC_WARD_GROUPS.slice(0, 1).map((g) => (
+                <optgroup key={g.label} label={g.label}>
+                  {g.options.filter((w) => !areas.includes(w.value)).map((w) => <option key={w.value} value={w.value}>{w.label}</option>)}
+                </optgroup>
+              ))}
+            </select>
+          </Field>
+          <Button disabled={!pick} onClick={() => { set({ express_excluded_areas: [...areas, pick] }); setPick(''); }}>Thêm</Button>
+        </div>
+      </div>
+      <Button kind="primary" type="submit">Lưu quy định</Button>
+    </form>
+  );
+}
+
 export default function ShippingTab({ reloadKey, runAction, onError }) {
   const { rows } = useAdminList('/shipping/admin/methods', {}, reloadKey, onError);
   const [editing, setEditing] = useState(null);
@@ -97,6 +153,7 @@ export default function ShippingTab({ reloadKey, runAction, onError }) {
           );
         })}
       </ul>
+      <DeliveryRules runAction={runAction} onError={onError} />
       {editing && (
         <MethodDialog
           method={editing}

@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS combos (
   occasions VARCHAR(255) DEFAULT '',
   hobbies VARCHAR(255) DEFAULT '',
   image_url VARCHAR(500) DEFAULT '',
+  card_product_id INT DEFAULT NULL,
   is_active TINYINT(1) NOT NULL DEFAULT 1,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT chk_combos_price CHECK (price >= 0)
@@ -147,6 +148,7 @@ CREATE TABLE IF NOT EXISTS cart_items (
   quantity INT NOT NULL DEFAULT 1,
   card_message VARCHAR(100) DEFAULT '',
   box_config_json TEXT DEFAULT NULL,
+  upgrades_json TEXT DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_cart_items_cart FOREIGN KEY (cart_id) REFERENCES carts(id) ON DELETE CASCADE,
   CONSTRAINT fk_cart_items_product FOREIGN KEY (product_id) REFERENCES products(id),
@@ -165,6 +167,10 @@ CREATE TABLE IF NOT EXISTS orders (
   refund_status VARCHAR(24) NOT NULL DEFAULT 'NONE',
   refund_amount_actual DECIMAL(12,2) NOT NULL DEFAULT 0,
   refund_reference VARCHAR(120) DEFAULT '',
+  refund_bank_name VARCHAR(120) DEFAULT '',
+  refund_bank_account VARCHAR(60) DEFAULT '',
+  refund_bank_holder VARCHAR(120) DEFAULT '',
+  partial_refund_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
   voucher_id INT DEFAULT NULL,
   voucher_code VARCHAR(40) DEFAULT NULL,
   shipping_method_id INT DEFAULT NULL,
@@ -176,7 +182,7 @@ CREATE TABLE IF NOT EXISTS orders (
   total_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
   recipient_name VARCHAR(120) NOT NULL,
   recipient_phone VARCHAR(25) NOT NULL,
-  shipping_address VARCHAR(350) NOT NULL,
+  shipping_address VARCHAR(600) NOT NULL,
   hide_price TINYINT(1) NOT NULL DEFAULT 0,
   is_gift_for_other TINYINT(1) NOT NULL DEFAULT 0,
   sender_name VARCHAR(120) DEFAULT '',
@@ -189,6 +195,8 @@ CREATE TABLE IF NOT EXISTS orders (
   tracking_code VARCHAR(80) DEFAULT NULL,
   stock_restored TINYINT(1) NOT NULL DEFAULT 0,
   return_stock_pending TINYINT(1) NOT NULL DEFAULT 0,
+  redelivery_count INT NOT NULL DEFAULT 0,
+  replacement_for_order_id INT DEFAULT NULL,
   is_simulated TINYINT(1) NOT NULL DEFAULT 0,
   completed_at DATETIME DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -229,6 +237,7 @@ CREATE TABLE IF NOT EXISTS order_items (
   unit_cost_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   quantity INT NOT NULL,
   line_total DECIMAL(12,2) NOT NULL,
+  order_combo_id INT DEFAULT NULL,
   CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
   CONSTRAINT fk_order_items_product FOREIGN KEY (product_id) REFERENCES products(id),
   CONSTRAINT chk_order_items_qty CHECK (quantity >= 1)
@@ -279,6 +288,9 @@ CREATE TABLE IF NOT EXISTS order_combos (
   quantity INT NOT NULL DEFAULT 1,
   card_message VARCHAR(100) DEFAULT '',
   line_total DECIMAL(12,2) NOT NULL,
+  card_product_id INT DEFAULT NULL,
+  card_name VARCHAR(180) DEFAULT NULL,
+  card_cost_price DECIMAL(12,2) NOT NULL DEFAULT 0,
   CONSTRAINT fk_oc_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
   CONSTRAINT fk_oc_combo FOREIGN KEY (combo_id) REFERENCES combos(id)
 ) ENGINE=InnoDB;
@@ -314,7 +326,7 @@ CREATE TABLE IF NOT EXISTS order_status_history (
   id INT AUTO_INCREMENT PRIMARY KEY,
   order_id INT NOT NULL,
   status VARCHAR(32) NOT NULL,
-  location_note VARCHAR(255) DEFAULT '',
+  location_note VARCHAR(800) DEFAULT '',
   changed_by INT DEFAULT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_osh_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE RESTRICT,
@@ -332,6 +344,7 @@ CREATE TABLE IF NOT EXISTS reviews (
   packaging_rating TINYINT DEFAULT NULL,
   comment TEXT,
   image_url VARCHAR(500) DEFAULT '',
+  image_urls_json TEXT DEFAULT NULL,
   status ENUM('VISIBLE', 'HIDDEN') NOT NULL DEFAULT 'VISIBLE',
   admin_reply TEXT DEFAULT NULL,
   edit_count TINYINT NOT NULL DEFAULT 0,
@@ -353,10 +366,14 @@ CREATE TABLE IF NOT EXISTS return_requests (
   reason TEXT NOT NULL,
   faulty_items_json TEXT DEFAULT NULL,
   evidence_url VARCHAR(500) DEFAULT '',
+  evidence_urls_json TEXT DEFAULT NULL,
+  desired_resolution VARCHAR(20) DEFAULT '',
+  resolution VARCHAR(20) DEFAULT '',
+  replacement_order_id INT DEFAULT NULL,
   bank_name VARCHAR(120) DEFAULT '',
   bank_account VARCHAR(60) DEFAULT '',
   bank_holder VARCHAR(120) DEFAULT '',
-  status ENUM('PENDING', 'APPROVED', 'REJECTED', 'REFUNDED') NOT NULL DEFAULT 'PENDING',
+  status ENUM('PENDING', 'APPROVED', 'REJECTED', 'REFUNDED', 'REPLACED') NOT NULL DEFAULT 'PENDING',
   refund_amount DECIMAL(12,2) NOT NULL DEFAULT 0,
   refund_reference VARCHAR(120) DEFAULT '',
   admin_note TEXT DEFAULT NULL,
@@ -436,6 +453,7 @@ CREATE TABLE IF NOT EXISTS user_addresses (
   recipient_phone VARCHAR(25) NOT NULL DEFAULT '',
   province VARCHAR(100) NOT NULL DEFAULT '',
   district VARCHAR(100) NOT NULL DEFAULT '',
+  ward VARCHAR(100) NOT NULL DEFAULT '',
   street VARCHAR(200) NOT NULL DEFAULT '',
   is_default TINYINT(1) NOT NULL DEFAULT 0,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -452,4 +470,39 @@ CREATE TABLE IF NOT EXISTS stock_alerts (
   CONSTRAINT fk_stock_alerts_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
   UNIQUE KEY uq_stock_alerts_product_email (product_id, email),
   INDEX idx_stock_alerts_pending (product_id, notified_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  setting_key VARCHAR(60) PRIMARY KEY,
+  setting_value TEXT NOT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS uploads (
+  id CHAR(32) PRIMARY KEY,
+  user_id INT DEFAULT NULL,
+  mime_type VARCHAR(40) NOT NULL,
+  byte_size INT NOT NULL,
+  data MEDIUMBLOB NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_uploads_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_uploads_user (user_id, created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS admin_audit_logs (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  actor_id INT DEFAULT NULL,
+  actor_name VARCHAR(120) DEFAULT '',
+  actor_email VARCHAR(160) DEFAULT '',
+  action VARCHAR(64) NOT NULL,
+  entity_type VARCHAR(40) NOT NULL,
+  entity_id VARCHAR(64) DEFAULT NULL,
+  summary VARCHAR(500) NOT NULL DEFAULT '',
+  before_json TEXT DEFAULT NULL,
+  after_json TEXT DEFAULT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE SET NULL,
+  INDEX idx_audit_entity (entity_type, entity_id),
+  INDEX idx_audit_action (action, created_at),
+  INDEX idx_audit_created (created_at)
 ) ENGINE=InnoDB;

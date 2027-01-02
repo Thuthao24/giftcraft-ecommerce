@@ -1,19 +1,20 @@
 services:
   - type: web
-    name: giftcraft-api
-    runtime: node
+    name: giftcraft
+    runtime: docker
     plan: free
-    buildCommand: npm --prefix backend ci --omit=dev
-    startCommand: npm --prefix backend start
+    # Same region as the TiDB Cloud database. Render cannot change this after the service is created.
+    region: singapore
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
       - key: NODE_ENV
         value: production
       - key: SERVE_FRONTEND
-        value: "false"
+        value: "true"
       - key: SEED_ON_BOOT
-        value: "false"
+        value: "true"
+      # Simulated payments for demos only: set to "false" before selling for real
       - key: ALLOW_DEMO_VNPAY
         value: "true"
       - key: DB_CLIENT
@@ -21,28 +22,29 @@ services:
       - key: DB_SSL
         value: "true"
       - key: DB_SSL_REJECT_UNAUTHORIZED
-        value: "false"
+        value: "true"
+      # TiDB Cloud uses publicly trusted certificates. Only a host with its own CA (e.g. Aiven) also needs DB_SSL_CA.
       - key: TRUST_PROXY
         value: "1"
       - key: JWT_SECRET
         generateValue: true
       - key: ADMIN_INITIAL_PASSWORD
         sync: false
-      - key: FRONTEND_URL
-        sync: false
-      - key: CORS_ORIGINS
-        sync: false
+      # FRONTEND_URL is only needed for a custom domain: the app reads its onrender.com address from Render
       - key: DB_HOST
         sync: false
       - key: DB_PORT
-        sync: false
+        value: "4000"
       - key: DB_USER
         sync: false
       - key: DB_PASSWORD
         sync: false
       - key: DB_NAME
+        value: giftcraft_db
+      # Render Free blocks SMTP ports; emails go out via Google Apps Script HTTPS webhook (or Brevo API)
+      - key: GAS_MAIL_URL
         sync: false
-      - key: SMTP_USER
+      - key: GAS_MAIL_SECRET
         sync: false
-      - key: SMTP_PASS
+      - key: GAS_SENDER_EMAIL
         sync: false

@@ -5,7 +5,9 @@ const mysql = require('../backend/node_modules/mysql2/promise');
 const bcrypt = require('../backend/node_modules/bcryptjs');
 const db = require('../backend/src/config/db');
 const env = require('../backend/src/config/env');
-const { runRuntimeMigrations } = require('../backend/src/config/migrate');
+const { runRuntimeMigrations, christmasVoucherPeriod } = require('../backend/src/config/migrate');
+const { buildComboName } = require('../backend/src/utils/comboNames');
+const { DEMO_CUSTOMER_PASSWORD, randomPasswordHash } = require('../backend/src/utils/demoAccounts');
 const { ensureProductMetadataColumns, PACKAGING_IMAGES_BY_SKU } = require('./sync_products_master');
 
 const MASTER_DATA_PATH = path.join(__dirname, 'products_master_data.json');
@@ -29,14 +31,14 @@ async function ensureMysqlSchema({ silent = false } = {}) {
     password: env.db.password,
     multipleStatements: true,
     allowPublicKeyRetrieval: true,
-    ...(env.db.ssl ? { ssl: { rejectUnauthorized: env.db.sslRejectUnauthorized } } : {}),
+    ...db.sslOptions(),
   };
 
   let conn;
   try {
     conn = await mysql.createConnection(baseConnOpts);
     await conn.query(sqlWithCreateDb);
-    if (!silent) console.log(`Verified MySQL database "${dbName}" and all 26 tables from database/schema.sql.`);
+    if (!silent) console.log(`Verified MySQL database "${dbName}" and all tables from database/schema.sql.`);
   } catch (err) {
     if (conn) {
       try { await conn.end(); } catch (_) {}
@@ -45,7 +47,7 @@ async function ensureMysqlSchema({ silent = false } = {}) {
     if (err && (err.code === 'ER_DBACCESS_DENIED_ERROR' || err.code === 'ER_ACCESS_DENIED_ERROR')) {
       conn = await mysql.createConnection({ ...baseConnOpts, database: dbName });
       await conn.query(sqlDirectDb);
-      if (!silent) console.log(`Verified managed MySQL database "${dbName}" and all 26 tables from database/schema.sql.`);
+      if (!silent) console.log(`Verified managed MySQL database "${dbName}" and all tables from database/schema.sql.`);
     } else {
       throw err;
     }
@@ -248,6 +250,7 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
   }
 
   // 5. Seed 15 curated combos built from real Google Sheet products
+  const comboNames = new Set();
   for (let i = 0; i < 15; i++) {
     const p1 = productIds[i % 10];
     const p2 = productIds[10 + (i % 10)];
@@ -261,7 +264,7 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
     const [cRes] = await db.query(
       `INSERT INTO combos (code, name, description, price, recipients, occasions, hobbies, image_url, is_active)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`,
-      [`CB${String(i + 1).padStart(2, '0')}`, `Combo Quà Tặng GiftCraft #${i + 1}`, `Gồm ${box.name}, ${p1.name}, ${p2.name}, ${p3.name} (tiết kiệm 10%).`, comboPrice, recipients, occasions, hobbies, p1.image_url]
+      [`CB${String(i + 1).padStart(2, '0')}`, buildComboName({ id: i, occasions, itemNames: [p1.name, p2.name, p3.name] }, comboNames), `Gồm ${box.name}, ${p1.name}, ${p2.name}, ${p3.name} (tiết kiệm 10%).`, comboPrice, recipients, occasions, hobbies, p1.image_url]
     );
     for (const item of [box, p1, p2, p3]) {
       await db.query('INSERT INTO combo_items (combo_id, product_id, quantity) VALUES (?, ?, 1)', [cRes.insertId, item.id]);
@@ -273,16 +276,22 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
     env.nodeEnv === 'test' ? `${prefix}-TEST` : `${prefix}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
   // 6. Seed 10 vouchers (CLAIMABLE public wallet vs MANUAL_CODE secret, expired, exhausted)
+  const christmas = christmasVoucherPeriod();
   const vouchers = [
     ['GIFT10', 'Giảm 10% cho đơn từ 200.000đ (tối đa 50.000đ)', 'CLAIMABLE', 'percent', 10, 50000, 200000, 200, 12, 12, 3, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['WELCOME30K', 'Giảm ngay 30.000đ cho khách mới đơn từ 250.000đ', 'CLAIMABLE', 'fixed', 30000, 30000, 250000, 150, 25, 25, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     [secretCode('LOVE'), 'Mã bí mật nhập tay: Giảm 15% đơn từ 400.000đ', 'MANUAL_CODE', 'percent', 15, 80000, 400000, 100, 0, 8, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     ['BOX50K', 'Giảm 50.000đ cho hộp quà từ 500.000đ', 'CLAIMABLE', 'fixed', 50000, 50000, 500000, 80, 5, 5, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
     [secretCode('VIP'), 'Mã bí mật VIP nhập tay: Giảm 20% đơn từ 700.000đ', 'MANUAL_CODE', 'percent', 20, 150000, 700000, 50, 0, 3, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
-    ['NOEL25K', 'Giảm 25.000đ mùa Giáng sinh đơn từ 180.000đ', 'CLAIMABLE', 'fixed', 25000, 25000, 180000, 120, 10, 10, 2, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
+    ['NOEL25K', 'Giảm 25.000đ mùa Giáng sinh đơn từ 180.000đ', 'CLAIMABLE', 'fixed', 25000, 25000, 180000, 120, 0, 0, 2, christmas.startAt, christmas.endAt, 1],
     ['FREEMAX', 'Giảm 20.000đ mọi đơn từ 150.000đ', 'CLAIMABLE', 'fixed', 20000, 20000, 150000, 300, 40, 40, 5, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
-    ['SINGLE1', 'Flash Voucher 1 suất duy nhất (Lưu & Dùng)', 'CLAIMABLE', 'fixed', 15000, 15000, 100000, 1, 0, 0, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
-    ['EXPIRED2025', 'Mã đã hết hạn (phục vụ kiểm thử TC16)', 'CLAIMABLE', 'percent', 20, 50000, 100000, 50, 0, 0, 1, '2025-01-01 00:00:00', '2025-12-31 23:59:59', 1],
+    // Codes that only exist to exercise the automated tests never reach a real shop
+    ...(env.nodeEnv === 'test'
+      ? [
+          ['SINGLE1', 'Flash Voucher 1 suất duy nhất (Lưu & Dùng)', 'CLAIMABLE', 'fixed', 15000, 15000, 100000, 1, 0, 0, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 1],
+          ['EXPIRED2025', 'Mã đã hết hạn (phục vụ kiểm thử TC16)', 'CLAIMABLE', 'percent', 20, 50000, 100000, 50, 0, 0, 1, '2025-01-01 00:00:00', '2025-12-31 23:59:59', 1],
+        ]
+      : []),
     ['SOLDOUT', 'Mã đã hết lượt sử dụng – Tự khóa', 'CLAIMABLE', 'fixed', 40000, 40000, 200000, 10, 10, 10, 1, '2026-01-01 00:00:00', '2027-12-31 23:59:59', 0],
   ];
   for (const v of vouchers) {
@@ -323,7 +332,8 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
 
   // 9. Seed Users (1 Admin + 1 Customer + N simulated customers)
   const adminHash = await bcrypt.hash(adminPlainPassword, 10);
-  const custHash = await bcrypt.hash('Customer@123', 10);
+  // The sample password is public, so on the live site these accounts get a random one nobody knows
+  const custHash = env.nodeEnv === 'production' ? await randomPasswordHash() : await bcrypt.hash(DEMO_CUSTOMER_PASSWORD, 10);
 
   await db.query(
     `INSERT INTO users (full_name, email, password_hash, phone, default_address, role) VALUES (?, ?, ?, ?, ?, 'admin')`,

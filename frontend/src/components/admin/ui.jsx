@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 
 export const fieldClass =
   'mt-1 w-full min-h-[44px] sm:min-h-[40px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-base sm:text-sm font-normal text-slate-900 focus:outline-none focus:border-brand-500 disabled:bg-slate-100 disabled:text-slate-500';
@@ -26,6 +26,24 @@ export function Field({ label, className = '', children, ...props }) {
       {children || <input className={fieldClass} {...props} />}
     </label>
   );
+}
+
+/** FIX-69: wraps runAction so a second click is ignored until the first one is answered. Returns [submitting, runOnce]. */
+export function useSubmitOnce(runAction) {
+  const running = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const runOnce = async (fn, successMessage) => {
+    if (running.current) return false;
+    running.current = true;
+    setSubmitting(true);
+    try {
+      return await runAction(fn, successMessage);
+    } finally {
+      running.current = false;
+      setSubmitting(false);
+    }
+  };
+  return [submitting, runOnce];
 }
 
 export function Pager({ pagination, onPage }) {

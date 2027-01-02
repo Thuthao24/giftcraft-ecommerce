@@ -6,6 +6,7 @@ const {
   sendOrderShippingCustomerEmail,
   sendOrderCompletedCustomerEmail,
   sendOrderRefundCancelCustomerEmail,
+  sendOrderUpdateCustomerEmail,
 } = require('./mailer');
 
 const SENDERS = {
@@ -14,6 +15,12 @@ const SENDERS = {
   COMPLETED: sendOrderCompletedCustomerEmail,
   CANCELLED: sendOrderRefundCancelCustomerEmail,
   REFUNDED: sendOrderRefundCancelCustomerEmail,
+  DELIVERY_FAILED: sendOrderUpdateCustomerEmail,
+  REDELIVERY: sendOrderUpdateCustomerEmail,
+  UPDATED: sendOrderUpdateCustomerEmail,
+  RETURN_APPROVED: sendOrderUpdateCustomerEmail,
+  RETURN_REJECTED: sendOrderUpdateCustomerEmail,
+  REPLACEMENT: sendOrderUpdateCustomerEmail,
 };
 
 /**

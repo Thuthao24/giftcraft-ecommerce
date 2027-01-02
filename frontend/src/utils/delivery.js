@@ -16,6 +16,10 @@ export function vietnamClock(now = Date.now()) {
   };
 }
 
+// Last day the shop takes a booking for, "2026-03-02"
+export const lastBookableDay = (today, maxDays) =>
+  new Date(Date.parse(`${today}T00:00:00Z`) + maxDays * DAY_MS).toISOString().slice(0, 10);
+
 export function isSlotOpen(slot, date, clock) {
   return date !== clock.today || clock.minutes < slot.cutoffMinutes;
 }

@@ -12,19 +12,23 @@ export function AuthProvider({ children }) {
       return null;
     }
   });
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem('giftcraft_token')) && !user);
 
   useEffect(() => {
     const token = localStorage.getItem('giftcraft_token');
-    if (token && !user) {
-      setLoading(true);
+    if (token) {
+      // FIX-71: a saved profile is shown at once, then checked, because the role may have changed since
+      setLoading(!user);
       api
         .get('/auth/me')
         .then((res) => {
+          if (localStorage.getItem('giftcraft_token') !== token) return; // signed out or switched account meanwhile
           setUser(res.data.data);
           localStorage.setItem('giftcraft_user', JSON.stringify(res.data.data));
         })
-        .catch(() => {
+        .catch((err) => {
+          // Being rate limited or offline does not mean the session is invalid
+          if (![401, 403].includes(err.response?.status) || localStorage.getItem('giftcraft_token') !== token) return;
           localStorage.removeItem('giftcraft_token');
           localStorage.removeItem('giftcraft_user');
           setUser(null);
@@ -40,6 +44,21 @@ export function AuthProvider({ children }) {
     };
     window.addEventListener('giftcraft:session-expired', handleSessionExpired);
     return () => window.removeEventListener('giftcraft:session-expired', handleSessionExpired);
+  }, []);
+
+  // Signing in, out or switching account in another tab also applies here
+  useEffect(() => {
+    const followOtherTab = (event) => {
+      if (event.key !== null && event.key !== 'giftcraft_user') return;
+      // A short wait lets the tab where the customer signed in take over the guest cart first
+      setTimeout(() => {
+        const saved = localStorage.getItem('giftcraft_user');
+        if (!saved) window.dispatchEvent(new Event('giftcraft:session-expired'));
+        else setUser(JSON.parse(saved));
+      }, 500);
+    };
+    window.addEventListener('storage', followOtherTab);
+    return () => window.removeEventListener('storage', followOtherTab);
   }, []);
 
   const persistSession = (u, token) => {

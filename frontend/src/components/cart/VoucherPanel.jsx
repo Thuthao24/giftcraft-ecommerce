@@ -4,6 +4,13 @@ import api, { formatVND } from '../../api/client';
 import { formatDateTimeVN } from '../../utils/labels';
 import { describeVoucher } from '../VoucherStrip';
 
+function voucherDiscount(v, amount) {
+  if (amount < Number(v.min_order_value || 0)) return 0;
+  if (v.discount_type !== 'percent') return Math.min(Number(v.discount_value), amount);
+  const value = Math.round((amount * Number(v.discount_value)) / 100);
+  return v.max_discount === null ? value : Math.min(value, Number(v.max_discount));
+}
+
 // Picks the saved voucher that saves the most, unless the customer chose another code or none.
 export function useVoucher(user, subtotal) {
   const [wallet, setWallet] = useState({ subtotal: -1, list: [] });
@@ -46,6 +53,13 @@ export function useVoucher(user, subtotal) {
       applied = { code: checked.voucher.code, discount_amount: Number(checked.voucher.discount_amount) };
     }
   }
+  // What the voucher would take off a larger order, so add-on suggestions really reach the freeship level
+  const discountAt = (amount) => {
+    if (choice.mode === 'auto') return Math.max(0, ...saved.filter((v) => v.usable_now).map((v) => voucherDiscount(v, amount)));
+    if (!applied) return 0;
+    const known = saved.find((v) => v.code === applied.code);
+    return known ? voucherDiscount(known, amount) : Math.ceil((applied.discount_amount / subtotal) * amount);
+  };
   const next = saved
     .filter((v) => Number(v.shortfall_amount) > 0)
     .sort((a, b) => a.shortfall_amount - b.shortfall_amount)[0];
@@ -55,6 +69,7 @@ export function useVoucher(user, subtotal) {
     best,
     applied,
     next,
+    discountAt,
     // The discount is being recalculated, so the total on screen is not final yet
     pending:
       isCustomer &&

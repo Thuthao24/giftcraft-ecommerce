@@ -38,7 +38,7 @@ export default function OrderSuccessPage() {
 
   const awaitingPayment = order.status === 'PENDING_PAYMENT';
   const paid = order.payment_status === 'PAID';
-  const minutes = order.status === 'PENDING_CONFIRMATION' ? minutesLeft(order.created_at, CANCEL_WINDOW_MINUTES) : 0;
+  const minutes = order.can_cancel && !awaitingPayment ? minutesLeft(order.created_at, CANCEL_WINDOW_MINUTES) : 0;
   return (
     <div className="max-w-2xl mx-auto px-4 sm:px-6 py-8 space-y-5">
       <div className="text-center">
@@ -65,7 +65,7 @@ export default function OrderSuccessPage() {
 
       {minutes > 0 && (
         <p className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-          Muốn đổi ý? Bạn tự hủy được trong {minutes} phút nữa, miễn là shop chưa xác nhận đơn.
+          Muốn đổi ý? Bạn tự hủy được trong {minutes} phút nữa, miễn là shop chưa {paid ? 'đóng gói. Tiền sẽ hoàn vào tài khoản ngân hàng bạn cung cấp' : 'xác nhận đơn'}.
         </p>
       )}
       <div className="flex flex-col sm:flex-row gap-3 text-sm font-semibold text-center">

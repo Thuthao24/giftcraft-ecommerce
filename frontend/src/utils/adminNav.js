@@ -9,6 +9,7 @@ export const ADMIN_NAV_ITEMS = [
   { key: 'rules', label: 'Quy tắc gợi ý', shortLabel: 'Gợi ý' },
   { key: 'reviews', label: 'Đánh giá', shortLabel: 'Đánh giá' },
   { key: 'returns', label: 'Đổi trả & Khiếu nại', shortLabel: 'Đổi trả' },
+  { key: 'audit', label: 'Nhật ký quản trị', shortLabel: 'Nhật ký' },
 ];
 
 export const VALID_ADMIN_TABS = new Set(ADMIN_NAV_ITEMS.map((item) => item.key));
@@ -67,7 +68,7 @@ export function notificationTarget(notif) {
 export function tabBadgeCounts(counts = {}) {
   const n = (key) => Number(counts[key] || 0);
   return {
-    orders: n('pending_confirmation') + n('pending_refund') + n('return_stock_pending'),
+    orders: n('pending_confirmation') + n('overdue') + n('pending_refund') + n('return_stock_pending'),
     returns: n('returns'),
     reviews: n('low_ratings'),
     products: n('low_stock'),

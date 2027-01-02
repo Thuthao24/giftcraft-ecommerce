@@ -45,9 +45,17 @@ export default function PaymentResultPage() {
   const isFailureState = Boolean(
     result && (result.late_payment_needs_refund || result.payment_status !== 'SUCCESS')
   );
+  // Backing out of the VNPay page after switching to COD leaves a valid COD order, not a failed one
+  const isActiveCodOrder = Boolean(
+    order &&
+      order.payment_method === 'COD' &&
+      !result.late_payment_needs_refund &&
+      !['PAYMENT_FAILED', 'CANCELLED', 'DELIVERY_FAILED', 'REFUNDED'].includes(order.status)
+  );
+  const paidTwice = Boolean(result?.paid_twice);
   const remainingPayMins = order ? minutesLeft(order.created_at, PAYMENT_WINDOW_MINUTES) : 0;
   const canRetryPending = Boolean(
-    order && order.status === 'PENDING_PAYMENT' && remainingPayMins > 0
+    order && order.can_pay !== false && order.status === 'PENDING_PAYMENT' && remainingPayMins > 0
   );
   const canSwitchToCod = Boolean(canRetryPending && !Number(order?.hide_price));
   const canReorder = Boolean(
@@ -100,7 +108,7 @@ export default function PaymentResultPage() {
     }
   };
 
-  if (result && order && !isFailureState) return <Navigate to={`/order-success/${order.id}`} replace />;
+  if (result && order && (!isFailureState || isActiveCodOrder)) return <Navigate to={`/order-success/${order.id}`} replace />;
 
   return (
     <div className="w-full max-w-xl mx-auto px-4 py-12 sm:py-16">
@@ -119,17 +127,25 @@ export default function PaymentResultPage() {
         ) : result.late_payment_needs_refund ? (
           <>
             <AlertTriangle className="w-14 h-14 text-amber-500 mx-auto" aria-hidden="true" />
-            <h1 className="text-xl font-bold text-slate-900 mt-4">Đơn hàng đã hủy trước khi hoàn tất thanh toán</h1>
+            <h1 className="text-xl font-bold text-slate-900 mt-4">{paidTwice ? 'Đơn này đã được thanh toán trước đó' : 'Đơn hàng đã hủy trước khi hoàn tất thanh toán'}</h1>
             <p className="text-sm text-slate-600 mt-2">
-              Đơn hàng <strong>{order.order_code}</strong> đã đóng trước khi nhận phản hồi VNPay. GiftCraft đã ghi nhận trạng thái <strong>Chờ hoàn tiền</strong> và sẽ đối soát hoàn tiền cho bạn.
+              Đơn hàng <strong>{order.order_code}</strong> {paidTwice ? 'đã được trả tiền rồi, nên khoản VNPay vừa rồi là khoản trả thừa.' : 'đã đóng trước khi nhận phản hồi VNPay.'} GiftCraft đã ghi nhận trạng thái <strong>Chờ hoàn tiền</strong>. Mở chi tiết đơn để nhập tài khoản ngân hàng nhận tiền.
             </p>
           </>
         ) : (
           <>
             <XCircle className="w-14 h-14 text-red-500 mx-auto" aria-hidden="true" />
-            <h1 className="text-xl font-bold text-slate-900 mt-4">Thanh toán thất bại hoặc bị hủy</h1>
+            <h1 className="text-xl font-bold text-slate-900 mt-4">{canRetryPending ? 'Chưa thanh toán xong' : 'Thanh toán thất bại hoặc bị hủy'}</h1>
             <p className="text-sm text-slate-600 mt-2">
-              Đơn hàng <strong>{order.order_code}</strong> chưa được thanh toán. Mã giảm giá đã dùng được trả lại cho bạn. Bạn có thể đưa các món (gồm thiệp, kiểu gói và lời chúc) vào giỏ để đặt lại.
+              {canRetryPending ? (
+                <>
+                  Đơn <strong>{order.order_code}</strong> vẫn được giữ trong khoảng <strong>{remainingPayMins} phút</strong> nữa. Hãy thanh toán lại hoặc đổi sang trả tiền khi nhận.
+                </>
+              ) : (
+                <>
+                  Đơn <strong>{order.order_code}</strong> chưa được thanh toán và đã hết thời gian giữ hàng. Mã giảm giá được trả lại cho bạn. Bạn có thể đưa các món (gồm thiệp, kiểu gói và lời chúc) vào giỏ để đặt lại.
+                </>
+              )}
             </p>
           </>
         )}
@@ -141,9 +157,9 @@ export default function PaymentResultPage() {
         )}
 
         {/* Order Rescue Actions for Failed / Cancelled / Expired VNPay Payments (FIX-12) */}
-        {isFailureState && order && (
+        {isFailureState && order && !paidTwice && (
           <div className="mt-6 p-4 rounded-xl bg-rose-50/60 border border-rose-200 space-y-2.5">
-            <div className="text-xs font-bold text-slate-800">Đặt tiếp mà không cần chọn lại từ đầu</div>
+            <div className="text-xs font-bold text-slate-800">{canRetryPending ? 'Bạn muốn làm gì tiếp?' : 'Đặt tiếp mà không cần chọn lại từ đầu'}</div>
             <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center justify-center gap-2.5">
               {canRetryPending && (
                 <button
