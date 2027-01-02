@@ -5,6 +5,7 @@ const { runRuntimeMigrations } = require('./config/migrate');
 const logger = require('./utils/logger');
 const { isEmailConfigured, isSmtpLikelyBlocked } = require('./utils/mailer');
 const { seedDatabase } = require('../../database/seed');
+const { refreshSampleOrders } = require('../../database/sample_orders');
 
 let httpServer = null;
 let isShuttingDown = false;
@@ -81,6 +82,14 @@ async function startServer() {
       error: err.message,
     });
     process.exit(1);
+  }
+
+  // Sample orders only illustrate the reports, so a problem here must never keep the shop offline
+  try {
+    const { updated } = await refreshSampleOrders();
+    if (updated) logger.info(`Đã cập nhật ${updated} đơn mẫu về 30 ngày gần nhất (không đụng đơn thật).`);
+  } catch (err) {
+    logger.warn('Chưa cập nhật được đơn mẫu, dữ liệu cũ vẫn giữ nguyên.', { error: err.message });
   }
 
   httpServer = app.listen(env.port, '0.0.0.0', () => {

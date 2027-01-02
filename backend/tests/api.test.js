@@ -16,6 +16,7 @@ const db = require('../src/config/db');
 const vnpay = require('../src/utils/vnpay');
 const mailer = require('../src/utils/mailer');
 const { seedDatabase } = require('../../database/seed');
+const { buildSampleOrderSchedule, refreshSampleOrders } = require('../../database/sample_orders');
 
 // Dates stay valid no matter when the suite runs
 function vnDate(daysAhead) {
@@ -1944,6 +1945,62 @@ test('FIX-01 & FIX-25: admin screens hide simulated data by default and expose i
   assert.ok(real.json.data.every((o) => Number(o.is_simulated) === 0));
   const all = await req('GET', '/api/orders/admin/all?limit=100&include_simulated=1', { token: adminToken });
   assert.ok(all.json.pagination.total >= real.json.pagination.total + 30);
+
+  // Sample orders are spread over the last 30 days, never in the future, whatever time the seed runs
+  const [wrongDates] = await db.query('SELECT COUNT(*) AS n FROM orders WHERE is_simulated = 1 AND (completed_at <= created_at OR updated_at < created_at)');
+  assert.equal(Number(wrongDates[0].n), 0);
+  const DAY = 86400000;
+  for (const clock of ['2027-01-04T16:59:59Z', '2027-01-04T17:00:00Z', '2027-03-01T02:30:00Z']) {
+    const now = Date.parse(clock);
+    const schedule = buildSampleOrderSchedule(300, now);
+    assert.equal(schedule.length, 300);
+    assert.ok(schedule.every((o) => o.createdMs < o.updatedMs && o.updatedMs < now && now - o.createdMs < 31 * DAY));
+    const soldDays = new Set(schedule.filter((o) => o.status === 'COMPLETED').map((o) => Math.floor((o.updatedMs + 7 * 3600 * 1000) / DAY)));
+    assert.equal(soldDays.size, 29);
+  }
+
+  // Older databases only have single-gift samples: one start rebuilds them, a later start only moves the dates
+  const sampleState = async () => {
+    const [rows] = await db.query(
+      `SELECT o.id, o.order_code, o.status, o.subtotal, o.total_amount, p.amount,
+              (SELECT COALESCE(SUM(line_total), 0) FROM order_items WHERE order_id = o.id) AS single_total,
+              (SELECT COALESCE(SUM(total_box_price * quantity), 0) FROM order_gift_boxes WHERE order_id = o.id) AS box_total,
+              (SELECT COALESCE(SUM(line_total), 0) FROM order_combos WHERE order_id = o.id) AS combo_total,
+              (SELECT COUNT(*) FROM reviews r WHERE r.order_id = o.id) AS reviews
+       FROM orders o JOIN payments p ON p.order_id = o.id WHERE o.is_simulated = 1 ORDER BY o.id`
+    );
+    return rows;
+  };
+  const realState = async () =>
+    JSON.stringify((await db.query('SELECT id, status, subtotal, total_amount, created_at, updated_at, completed_at FROM orders WHERE is_simulated = 0 ORDER BY id'))[0]);
+  const seeded = await sampleState();
+  for (const o of seeded) {
+    assert.equal(Number(o.single_total) + Number(o.box_total) + Number(o.combo_total), Number(o.subtotal), o.order_code);
+    assert.equal(Number(o.amount), Number(o.total_amount), o.order_code);
+  }
+  for (const kind of ['single_total', 'box_total', 'combo_total']) assert.ok(seeded.some((o) => Number(o[kind]) > 0), kind);
+  assert.deepEqual(await refreshSampleOrders(), { updated: 0, rebuilt: false });
+
+  const realBefore = await realState();
+  const simIds = "(SELECT id FROM orders WHERE is_simulated = 1)";
+  await db.query(`DELETE FROM order_gift_box_items WHERE order_gift_box_id IN (SELECT id FROM order_gift_boxes WHERE order_id IN ${simIds})`);
+  await db.query(`DELETE FROM order_gift_boxes WHERE order_id IN ${simIds}`);
+  await db.query(`DELETE FROM order_combo_items WHERE order_combo_id IN (SELECT id FROM order_combos WHERE order_id IN ${simIds})`);
+  await db.query(`DELETE FROM order_combos WHERE order_id IN ${simIds}`);
+  // Somebody already handled this sample order, so it stays as it is
+  const handled = seeded.find((o) => o.status === 'CONFIRMED');
+  await db.query("UPDATE orders SET status = 'PACKING', subtotal = 1 WHERE id = ?", [handled.id]);
+  assert.deepEqual(await refreshSampleOrders(), { updated: seeded.length - 1, rebuilt: true });
+  const [kept] = await db.query('SELECT status, subtotal FROM orders WHERE id = ?', [handled.id]);
+  assert.deepEqual([kept[0].status, Number(kept[0].subtotal)], ['PACKING', 1]);
+  const others = (rows) => rows.filter((o) => o.id !== handled.id);
+  assert.deepEqual(others(await sampleState()), others(seeded));
+  const threeDaysLater = Date.now() + 3 * DAY;
+  assert.deepEqual(await refreshSampleOrders({ nowMs: threeDaysLater }), { updated: seeded.length - 1, rebuilt: false });
+  assert.deepEqual(await refreshSampleOrders({ nowMs: threeDaysLater }), { updated: 0, rebuilt: false });
+  assert.equal(await realState(), realBefore, 'real orders are never touched');
+  // Back to today for the tests below
+  await refreshSampleOrders();
 
   const crm = await req('GET', '/api/admin/crm/customers?limit=5&page=1', { token: adminToken });
   assert.ok(crm.json.data.length <= 5);

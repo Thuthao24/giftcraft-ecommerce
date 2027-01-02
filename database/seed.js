@@ -8,6 +8,7 @@ const env = require('../backend/src/config/env');
 const { runRuntimeMigrations, christmasVoucherPeriod } = require('../backend/src/config/migrate');
 const { buildComboName } = require('../backend/src/utils/comboNames');
 const { DEMO_CUSTOMER_PASSWORD, randomPasswordHash } = require('../backend/src/utils/demoAccounts');
+const { seedSampleOrders, sampleJoinedAt } = require('./sample_orders');
 const { ensureProductMetadataColumns, PACKAGING_IMAGES_BY_SKU } = require('./sync_products_master');
 
 const MASTER_DATA_PATH = path.join(__dirname, 'products_master_data.json');
@@ -346,6 +347,9 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
   );
 
   const customerIds = [demoCust.insertId];
+  const sampleNowMs = Date.now();
+  const joinedAt = sampleJoinedAt(sampleNowMs);
+  await db.query('UPDATE users SET created_at = ? WHERE id = ?', [joinedAt, demoCust.insertId]);
   const firstNames = ['Nguyễn', 'Trần', 'Lê', 'Phạm', 'Hoàng', 'Võ', 'Đặng', 'Bùi', 'Đỗ', 'Hồ'];
   const midNames = ['Minh', 'Thị', 'Quốc', 'Ngọc', 'Thanh', 'Gia', 'Hoài', 'Khánh', 'Bảo', 'Thu'];
   const lastNames = ['Anh', 'Hương', 'Tuấn', 'Vy', 'Khoa', 'Linh', 'Huy', 'Trâm', 'Nam', 'Thảo'];
@@ -353,70 +357,14 @@ async function seedDatabase({ silent = false, simulatedOrdersCount = 300, simula
   for (let i = 1; i <= simulatedUsersCount; i++) {
     const fullName = `${firstNames[i % 10]} ${midNames[(i * 3) % 10]} ${lastNames[(i * 7) % 10]}`;
     const [uRes] = await db.query(
-      `INSERT INTO users (full_name, email, password_hash, phone, default_address, role) VALUES (?, ?, ?, ?, ?, 'customer')`,
-      [fullName, `sim_user_${i}@giftcraft.demo`, custHash, `09${String(10000000 + i).slice(0, 8)}`, `${i * 5} Nguyễn Thị Minh Khai, TP.HCM`]
+      `INSERT INTO users (full_name, email, password_hash, phone, default_address, role, created_at) VALUES (?, ?, ?, ?, ?, 'customer', ?)`,
+      [fullName, `sim_user_${i}@giftcraft.demo`, custHash, `09${String(10000000 + i).slice(0, 8)}`, `${i * 5} Nguyễn Thị Minh Khai, TP.HCM`, joinedAt]
     );
     customerIds.push(uRes.insertId);
   }
 
-  // 10. Seed simulated orders
-  const statuses = ['COMPLETED', 'COMPLETED', 'COMPLETED', 'SHIPPING', 'PACKING', 'CONFIRMED', 'CANCELLED'];
-  const completedOrdersForReviews = [];
-
-  for (let i = 1; i <= simulatedOrdersCount; i++) {
-    const uid = customerIds[i % customerIds.length];
-    const p = productIds[i % productIds.length];
-    const qty = (i % 2) + 1;
-    const subtotal = p.price * qty;
-    const shipFee = subtotal >= 500000 ? 0 : 20000;
-    const total = subtotal + shipFee;
-    const status = statuses[i % statuses.length];
-    const payMethod = i % 2 === 0 ? 'VNPAY' : 'COD';
-    const payStatus = status === 'COMPLETED' ? 'PAID' : status === 'CANCELLED' ? 'FAILED' : payMethod === 'VNPAY' ? 'PAID' : 'UNPAID';
-    const orderCode = `GC-SIM-${String(i).padStart(4, '0')}`;
-
-    const completedAt = status === 'COMPLETED' ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
-    const [oRes] = await db.query(
-      `INSERT INTO orders (order_code, user_id, status, payment_method, payment_status, shipping_method_id, shipping_method_name, subtotal, discount_amount, shipping_fee, total_amount, recipient_name, recipient_phone, shipping_address, carrier_name, tracking_code, completed_at, is_simulated)
-       VALUES (?, ?, ?, ?, ?, 1, 'Giao tiêu chuẩn nội thành TP.HCM', ?, 0, ?, ?, 'Người nhận mẫu', '0909000111', 'TP. Thủ Đức, TP.HCM', 'GHN', ?, ?, 1)`,
-      [orderCode, uid, status, payMethod, payStatus, subtotal, shipFee, total, `GHN-SIM-${String(i).padStart(4, '0')}`, completedAt]
-    );
-
-    await db.query(
-      `INSERT INTO order_items (order_id, product_id, product_name, unit_price, unit_cost_price, quantity, line_total) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [oRes.insertId, p.id, p.name, p.price, p.costPrice, qty, subtotal]
-    );
-
-    await db.query(
-      `INSERT INTO payments (order_id, txn_ref, provider, amount, status, response_code) VALUES (?, ?, ?, ?, ?, ?)`,
-      [oRes.insertId, `TXN-SIM-${String(i).padStart(4, '0')}`, payMethod, total, payStatus === 'PAID' ? 'SUCCESS' : payStatus === 'FAILED' ? 'FAILED' : 'PENDING', payStatus === 'PAID' ? '00' : '99']
-    );
-
-    await db.query(
-      `INSERT INTO order_status_history (order_id, status, location_note) VALUES (?, ?, ?)`,
-      [oRes.insertId, status, `Cập nhật tự động dữ liệu mô phỏng (${status})`]
-    );
-
-    if (status === 'COMPLETED' && completedOrdersForReviews.length < 80) {
-      completedOrdersForReviews.push({ userId: uid, orderId: oRes.insertId, productId: p.id });
-    }
-  }
-
-  // 11. Seed simulated reviews
-  const sampleComments = [
-    'Hộp quà đóng gói siêu chắc chắn, mùi nến thơm rất dễ chịu!',
-    'Giao hàng nhanh, thiệp viết đẹp đúng nội dung mình đặt.',
-    'Sản phẩm giống hình 100%, người yêu mình rất thích!',
-    'Đóng gói chống sốc cẩn thận, sẽ ủng hộ GiftCraft tiếp.',
-    'Giá hợp lý, tự chọn từng món trong hộp rất tiện lợi.',
-  ];
-  for (let i = 0; i < completedOrdersForReviews.length; i++) {
-    const item = completedOrdersForReviews[i];
-    await db.query(
-      `INSERT IGNORE INTO reviews (user_id, order_id, product_id, rating, comment, status) VALUES (?, ?, ?, ?, ?, 'VISIBLE')`,
-      [item.userId, item.orderId, item.productId, i % 5 === 0 ? 4 : 5, sampleComments[i % sampleComments.length]]
-    );
-  }
+  // 10. Seed simulated orders (single gifts, self-designed boxes, ready-made boxes) and their reviews
+  await seedSampleOrders({ count: simulatedOrdersCount, customerIds, nowMs: sampleNowMs });
 
   if (!silent) {
     console.log(`Seeded GiftCraft DB from products_master: ${CATEGORIES.length} categories, ${masterProducts.length} real gifts + 20 packaging items, 15 combos, 10 vouchers, ${simulatedUsersCount + 2} users, ${simulatedOrdersCount} simulated orders.`);

@@ -15,6 +15,7 @@ giftcraft-ecommerce/
 │   ├── schema.sql               # DDL MySQL 8.0 đầy đủ 29 bảng, FK, CHECK, Index
 │   ├── products_master_data.json # Dữ liệu sản phẩm chuẩn đồng bộ từ Google Sheet products_master (60 món quà)
 │   ├── sync_products_master.js  # Script đồng bộ idempotent (không trùng lặp SKU) từ Google Sheet vào MySQL
+│   ├── sample_orders.js         # Tạo 300 đơn mẫu và giữ ngày của chúng trong 30 ngày gần nhất mỗi khi web khởi động
 │   └── seed.js                  # Nạp danh mục, 60 món quà + 20 hộp/phụ kiện gói quà, 15 combo, voucher & đơn mẫu
 ├── backend/
 │   ├── docker-compose.yml       # Khởi chạy nhanh MySQL 8.0 bằng Docker

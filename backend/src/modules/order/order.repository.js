@@ -431,8 +431,8 @@ async function findAdminOrders({ filters, todayVn, staleCutoff, sort, limit, off
   const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
   const orderBy =
     String(sort) === 'delivery_asc' || String(filters.urgent_today || '') === '1' || String(filters.overdue || '') === '1'
-      ? "CASE WHEN o.delivery_date IS NULL OR o.delivery_date = '' THEN 1 ELSE 0 END ASC, o.delivery_date ASC, CASE WHEN o.delivery_time_slot IS NULL OR o.delivery_time_slot = '' THEN 1 ELSE 0 END ASC, o.delivery_time_slot ASC, o.id DESC"
-      : `CASE WHEN ${OVERDUE_SQL.replace(/\b(delivery_date|status)\b/g, 'o.$1')} THEN 0 ELSE 1 END ASC, o.id DESC`;
+      ? "CASE WHEN o.delivery_date IS NULL OR o.delivery_date = '' THEN 1 ELSE 0 END ASC, o.delivery_date ASC, CASE WHEN o.delivery_time_slot IS NULL OR o.delivery_time_slot = '' THEN 1 ELSE 0 END ASC, o.delivery_time_slot ASC, o.created_at DESC, o.id DESC"
+      : `CASE WHEN ${OVERDUE_SQL.replace(/\b(delivery_date|status)\b/g, 'o.$1')} THEN 0 ELSE 1 END ASC, o.created_at DESC, o.id DESC`;
 
   const [countRows] = await exec.query(
     `SELECT COUNT(*) AS total FROM orders o JOIN users u ON o.user_id = u.id ${where}`,

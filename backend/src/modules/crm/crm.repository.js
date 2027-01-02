@@ -42,7 +42,7 @@ async function findCustomers({ includeSimulated, q, tier, limit, offset }, exec 
 async function findCustomerOrders(customerId, exec = db) {
   const [rows] = await exec.query(
     `SELECT id, order_code, status, payment_method, payment_status, refund_status, total_amount, recipient_name, is_simulated, created_at
-     FROM orders WHERE user_id = ? ORDER BY id DESC LIMIT 50`,
+     FROM orders WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 50`,
     [customerId]
   );
   return rows;
