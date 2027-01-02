@@ -156,7 +156,7 @@ function getAdminInbox(fallback = '') {
       : mode === 'brevo_api'
         ? getLiveBrevoConfig().senderEmail
         : getLiveSmtpConfig().user;
-  return String(process.env.ADMIN_ALERT_EMAIL || sender || fallback).trim().toLowerCase();
+  return String(process.env.ADMIN_ALERT_EMAIL || env.adminEmail || sender || fallback).trim().toLowerCase();
 }
 
 function createTransportFor(cfg) {

@@ -4,7 +4,7 @@ const env = require('./env');
 const logger = require('../utils/logger');
 const { SCHEMA_ADDITIONS } = require('./schemaAdditions');
 const { buildComboName, LEGACY_COMBO_NAME } = require('../utils/comboNames');
-const { lockSampleAccounts } = require('../utils/demoAccounts');
+const { lockSampleAccounts, applyAdminEmail } = require('../utils/demoAccounts');
 
 async function getTableColumns(tableName) {
   const [rows] = await db.query(
@@ -376,6 +376,14 @@ async function runRuntimeMigrations({ silent = false } = {}) {
     applied.push(...sampleAccounts.applied);
     if (sampleAccounts.adminStillUsesSamplePassword) {
       logger.warn('admin@giftcraft.vn vẫn dùng mật khẩu mẫu Admin@123. Hãy đặt ADMIN_INITIAL_PASSWORD (từ 8 ký tự) rồi khởi động lại.');
+    } else {
+      const { changed, problem } = await applyAdminEmail();
+      if (changed) applied.push('users.admin(email from ADMIN_EMAIL)');
+      if (problem === 'taken') {
+        logger.warn('ADMIN_EMAIL đang là tài khoản khách hàng nên chưa đổi được email đăng nhập admin. Hãy dùng email khác. Thư báo đơn vẫn gửi về địa chỉ này.');
+      } else if (problem === 'invalid') {
+        logger.warn('ADMIN_EMAIL không đúng dạng email nên chưa đổi email admin.');
+      }
     }
   }
 

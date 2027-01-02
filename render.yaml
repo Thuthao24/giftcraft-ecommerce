@@ -30,6 +30,9 @@ services:
         generateValue: true
       - key: ADMIN_INITIAL_PASSWORD
         sync: false
+      # Optional: the admin's real address, for signing in and receiving new-order emails
+      - key: ADMIN_EMAIL
+        sync: false
       # FRONTEND_URL is only needed for a custom domain: the app reads its onrender.com address from Render
       - key: DB_HOST
         sync: false

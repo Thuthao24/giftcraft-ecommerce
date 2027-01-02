@@ -56,4 +56,17 @@ async function lockSampleAccounts() {
   return { applied, adminStillUsesSamplePassword: Boolean(admin) && !hasOwnPassword };
 }
 
-module.exports = { DEMO_CUSTOMER_PASSWORD, randomPasswordHash, lockSampleAccounts };
+// Moves the shop's first admin account to the real address in ADMIN_EMAIL; its password and history stay the same.
+async function applyAdminEmail() {
+  const email = env.adminEmail;
+  if (!email) return { changed: false };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return { changed: false, problem: 'invalid' };
+  const [admins] = await db.query("SELECT id, email FROM users WHERE role = 'admin' ORDER BY id ASC LIMIT 1");
+  if (!admins.length || String(admins[0].email).toLowerCase() === email) return { changed: false };
+  const [taken] = await db.query('SELECT id, role FROM users WHERE email = ?', [email]);
+  if (taken.length) return { changed: false, problem: taken[0].role === 'admin' ? undefined : 'taken' };
+  await db.query('UPDATE users SET email = ? WHERE id = ?', [email, admins[0].id]);
+  return { changed: true };
+}
+
+module.exports = { DEMO_CUSTOMER_PASSWORD, randomPasswordHash, lockSampleAccounts, applyAdminEmail };

@@ -2873,7 +2873,7 @@ test('FIX-47: a combo keeps its add-ons and its free card, and both leave the st
 test('FIX-53: no sample names or codes, and the accounts printed in the README are closed on the live site', async () => {
   const combos = (await req('GET', '/api/giftbox/combos')).json.data;
   assert.ok(combos.every((c) => !/#\d+/.test(c.name)) && new Set(combos.map((c) => c.name)).size === combos.length);
-  const { lockSampleAccounts } = require('../src/utils/demoAccounts');
+  const { lockSampleAccounts, applyAdminEmail } = require('../src/utils/demoAccounts');
   const env = require('../src/config/env');
   const saved = env.adminInitialPassword;
   const login = (email, password) => req('POST', '/api/auth/login', { body: { email, password } });
@@ -2889,8 +2889,20 @@ test('FIX-53: no sample names or codes, and the accounts printed in the README a
     assert.equal((await login('admin@giftcraft.vn', 'Admin@123')).status, 401);
     assert.equal((await login('admin@giftcraft.vn', 'MatKhauRieng9')).status, 200);
     assert.deepEqual((await lockSampleAccounts()).applied, [], 'nothing changes on the next start');
+
+    // ADMIN_EMAIL moves the admin to a real address, but never takes over a customer's account
+    assert.equal((await applyAdminEmail()).changed, false);
+    env.adminEmail = 'khachhang@giftcraft.vn';
+    assert.deepEqual(await applyAdminEmail(), { changed: false, problem: 'taken' });
+    env.adminEmail = 'chu.shop@example.com';
+    assert.equal((await applyAdminEmail()).changed, true);
+    assert.equal((await applyAdminEmail()).changed, false);
+    assert.equal((await login('chu.shop@example.com', 'MatKhauRieng9')).status, 200);
+    assert.equal((await login('admin@giftcraft.vn', 'MatKhauRieng9')).status, 401);
   } finally {
     env.adminInitialPassword = saved;
+    env.adminEmail = '';
+    await db.query("UPDATE users SET email = 'admin@giftcraft.vn' WHERE email = 'chu.shop@example.com'");
     for (const u of before) await db.query('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [u.password_hash, u.token_version, u.id]);
     for (const s of sharing) await db.query('UPDATE users SET password_hash = ? WHERE id = ?', [customer.password_hash, s.id]);
   }

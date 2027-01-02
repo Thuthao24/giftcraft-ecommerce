@@ -59,6 +59,7 @@ npm run dev             # Chạy tại http://localhost:5173
 - **Admin:** `admin@giftcraft.vn` / `Admin@123`
 - **Khách hàng:** `khachhang@giftcraft.vn` / `Customer@123`
 - Hai tài khoản này chỉ dùng khi chạy trên máy cá nhân. Trên web thật, mật khẩu admin là giá trị `ADMIN_INITIAL_PASSWORD` bạn tự đặt.
+- Muốn đăng nhập admin và nhận thư báo đơn mới bằng email thật: thêm biến `ADMIN_EMAIL` trong Render rồi deploy lại. Mật khẩu giữ nguyên. Không dùng email đã đăng ký làm khách hàng.
 - Link Facebook và Instagram của shop đặt trong [frontend/src/config/storeContact.js](frontend/src/config/storeContact.js); để trống thì web tự ẩn nút.
 
 ## 4. Chạy bộ Kiểm thử tự động

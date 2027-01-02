@@ -57,6 +57,8 @@ const env = {
   jwtSecret: process.env.JWT_SECRET || 'giftcraft_dev_jwt_secret_key_change_in_prod',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
   adminInitialPassword: String(process.env.ADMIN_INITIAL_PASSWORD || '').trim(),
+  // The admin's real address: used to sign in, to reset the password and to receive new-order emails
+  adminEmail: String(process.env.ADMIN_EMAIL || '').trim().toLowerCase(),
   vnpay: {
     tmnCode: process.env.VNP_TMN_CODE || 'DEMO_TMN_CODE',
     hashSecret: process.env.VNP_HASH_SECRET || 'DEMO_VNPAY_SANDBOX_SECRET_KEY_32CHARS',
