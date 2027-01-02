@@ -115,7 +115,7 @@ export default function HomePage() {
 
           <div className="grid grid-cols-2 gap-3 sm:gap-4">
             {[
-              { Icon: Gift, color: 'text-brand-600', title: 'Tự thiết kế hộp', text: 'Xem trước hộp quà bằng ảnh thật của từng món.', to: '/builder' },
+              { Icon: Gift, color: 'text-brand-600', title: 'Tự thiết kế hộp', text: 'Xem trước hộp quà bằng ảnh của từng món.', to: '/builder' },
               { Icon: Sparkles, color: 'text-amber-500', title: 'Gợi ý theo ngân sách', text: 'Chọn người nhận, dịp tặng và số tiền muốn chi.', to: '/recommend' },
               { Icon: Truck, color: 'text-emerald-600', title: 'Giao quà ẩn giá', text: `${slogan ? `${slogan}, đóng` : 'Đóng'} gói chống sốc.`, to: '/policy/giao-hang' },
               { Icon: ShieldCheck, color: 'text-indigo-600', title: 'Thanh toán VNPay & COD', text: 'Trả trước hoặc trả khi nhận hàng đều được.', to: '/policy/thanh-toan' },

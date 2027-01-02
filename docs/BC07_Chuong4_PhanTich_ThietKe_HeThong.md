@@ -182,7 +182,7 @@ Nhóm chọn một khối chia module (Modular Monolith) thay vì vi dịch vụ
 Giao diện GiftCraft được thiết kế theo phong cách hiện đại, ấm áp, phù hợp đặc thù ngành quà tặng cá nhân hóa:
 - **Hệ thống màu sắc & Typography:** Tông màu chủ đạo hồng cánh sen / đỏ rượu vang (`brand-600`, `rose-50`) kết hợp nền trắng sạch và chữ xám đậm (`slate-900`) tạo độ tương phản cao, dễ đọc và gợi cảm giác trang nhã.
 - **Bố cục Sitemap rõ ràng:** Thanh điều hướng cố định gồm Trang chủ (`/`), Sản phẩm (`/products`), Combo (`/combos`), Tự thiết kế hộp quà (`/builder`), Gợi ý quà (`/recommend`), Giỏ hàng (`/cart`), Đơn hàng (`/orders`), Tài khoản (`/profile`) và Khu vực quản trị (`/admin`). Footer tích hợp đầy đủ 7 trang chính sách pháp lý (`/policy/:slug`).
-- **Trải nghiệm tương tác trực quan:** Trang **Gift Box Builder** hiển thị khung mô phỏng hộp quà trực quan cùng thanh tiến độ sức chứa (`used/max`) và bảng tóm tắt giá cập nhật theo thời gian thực. Trang **Combo** ghép ảnh thật của các sản phẩm thành phần bên trong hộp để khách hàng thấy rõ từng món nhận được.
+- **Trải nghiệm tương tác trực quan:** Trang **Gift Box Builder** hiển thị khung mô phỏng hộp quà trực quan cùng thanh tiến độ sức chứa (`used/max`) và bảng tóm tắt giá cập nhật theo thời gian thực. Trang **Combo** ghép ảnh của các sản phẩm thành phần bên trong hộp để khách hàng thấy rõ từng món nhận được.
 - **Thiết kế đáp ứng (Responsive):** Tối ưu lưới hiển thị từ 1 cột trên điện thoại (`375px`) đến 3–4 cột trên máy tính, bổ sung thanh thao tác cố định phía dưới trên mobile và tự động cuộn về đầu trang khi chuyển route.
 
 ---

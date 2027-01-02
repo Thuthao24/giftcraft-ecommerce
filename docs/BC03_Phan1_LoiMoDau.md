@@ -52,7 +52,7 @@ Phạm vi nghiên cứu được giới hạn như sau:
 - Về nội dung: 80 sản phẩm thuộc 8 danh mục. Trong đó có 60 món quà thuộc 6 danh mục (gấu bông, nến thơm, hoa khô, sổ tay và bút, móc khóa, ly cốc) và 20 sản phẩm đóng gói thuộc 2 danh mục (hộp quà; thiệp và phụ kiện). Chức năng gợi ý dùng tập quy tắc, không dùng mô hình học máy.
 - Về thị trường: người tiêu dùng cá nhân tại Việt Nam, trọng tâm là nhóm 18–22 tuổi.
 - Về thời gian: đề tài được thực hiện từ ngày 06/12/2026 đến đầu tháng 01/2027. Khảo sát khách hàng diễn ra đến ngày 01/01/2027 với 50 phản hồi.
-- Về dữ liệu: thông tin sản phẩm được thu thập từ nguồn thực tế; dữ liệu khách hàng, đơn hàng và đánh giá là dữ liệu mô phỏng phục vụ kiểm thử. Thanh toán VNPay chạy trên môi trường Sandbox, không phát sinh giao dịch thật.
+- Về dữ liệu: thông tin sản phẩm do nhóm tổng hợp để phục vụ đồ án, ảnh sản phẩm mang tính minh họa; dữ liệu khách hàng, đơn hàng và đánh giá là dữ liệu mô phỏng phục vụ kiểm thử. Thanh toán VNPay chạy trên môi trường Sandbox, không phát sinh giao dịch thật.
 
 ---
 

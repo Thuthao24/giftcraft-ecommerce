@@ -13,9 +13,9 @@ Hệ thống thương mại điện tử B2C cho phép khách hàng tự thiết
 giftcraft-ecommerce/
 ├── database/
 │   ├── schema.sql               # DDL MySQL 8.0 đầy đủ 29 bảng, FK, CHECK, Index
-│   ├── products_master_data.json # Dữ liệu sản phẩm chuẩn đồng bộ từ Google Sheet products_master (60 SP thật)
+│   ├── products_master_data.json # Dữ liệu sản phẩm chuẩn đồng bộ từ Google Sheet products_master (60 món quà)
 │   ├── sync_products_master.js  # Script đồng bộ idempotent (không trùng lặp SKU) từ Google Sheet vào MySQL
-│   └── seed.js                  # Nạp danh mục, 60 SP thật + 20 hộp/phụ kiện gói quà, 15 combo, voucher & đơn mẫu
+│   └── seed.js                  # Nạp danh mục, 60 món quà + 20 hộp/phụ kiện gói quà, 15 combo, voucher & đơn mẫu
 ├── backend/
 │   ├── docker-compose.yml       # Khởi chạy nhanh MySQL 8.0 bằng Docker
 │   ├── .env.example             # Mẫu biến môi trường (không hard-code secret)
@@ -42,7 +42,7 @@ cd backend
 cp .env.example .env    # Cập nhật DB_PASSWORD, JWT_SECRET, VNP_TMN_CODE, VNP_HASH_SECRET
 npm install
 npm run seed            # Khởi tạo CSDL từ dữ liệu products_master + hộp quà, combo, voucher
-npm run sync:products   # Đồng bộ lại 60 SP thật từ Google Sheet products_master (an toàn, không trùng SKU)
+npm run sync:products   # Đồng bộ lại 60 món quà từ Google Sheet products_master (an toàn, không trùng SKU)
 npm run dev             # Chạy tại http://localhost:5000
 ```
 *(Chế độ chạy nhanh không cần bật MySQL daemon: đặt `DB_CLIENT=sqlite` và `SQLITE_PATH=./giftcraft_dev.sqlite` trong `.env`.)*
@@ -128,7 +128,7 @@ Render miễn phí chặn đường gửi thư thông thường của Gmail (c�
    | `GAS_MAIL_SECRET` | Chuỗi `SECRET` ở Bước 2 |
    | `GAS_SENDER_EMAIL` | Gmail của shop |
 
-5. Bấm **Deploy Blueprint**, chờ trạng thái **Live**. Lần đầu lâu hơn vì web tự tạo 29 bảng, 60 sản phẩm thật + 20 bao bì, 15 combo, 10 voucher, 300 đơn mẫu và tài khoản `admin@giftcraft.vn`.
+5. Bấm **Deploy Blueprint**, chờ trạng thái **Live**. Lần đầu lâu hơn vì web tự tạo 29 bảng, 60 món quà + 20 bao bì, 15 combo, 10 voucher, 300 đơn mẫu và tài khoản `admin@giftcraft.vn`.
 
 - **Không đưa mật khẩu, khóa hay địa chỉ `/exec` lên GitHub.** Chỉ điền trong Render.
 - Các biến còn lại đã có trong `render.yaml`; `JWT_SECRET` do Render tự tạo; web tự lấy địa chỉ `onrender.com` nên không cần `FRONTEND_URL`. Chỉ thêm `FRONTEND_URL` khi dùng tên miền riêng.
